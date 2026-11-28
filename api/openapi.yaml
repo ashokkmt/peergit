@@ -181,6 +181,136 @@ paths:
       responses:
         '200': { description: MFA verified }
         '401': { description: Code invalid }
+  /api/v1/events:
+    get:
+      operationId: listCampusEvents
+      summary: List published upcoming events in the current campus
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Published campus events }
+        '403': { description: Campus scope or policy consent required }
+    post:
+      operationId: createCampusEvent
+      summary: Create a draft event for a managed club or organization
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventCreate' }
+      responses:
+        '201': { description: Draft event created }
+        '403': { description: Organization manager access required }
+        '422': { description: Event limits or dates are invalid }
+  /api/v1/events/manage:
+    get:
+      operationId: listManagedEvents
+      summary: List events in organizations managed by the current user
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Managed events } }
+  /api/v1/events/organizations:
+    get:
+      operationId: listEventOrganizations
+      summary: List event-capable organizations managed by the current user
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Organizer choices } }
+  /api/v1/events/{id}:
+    get:
+      operationId: getCampusEvent
+      summary: Read a published event or a managed draft in the current campus
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Event details and current user's registration/team state }, '404': { description: Event unavailable } }
+  /api/v1/events/{id}/registrations:
+    post:
+      operationId: registerForEvent
+      summary: Register or join the capacity-controlled waitlist
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '201': { description: Registration state returned }, '409': { description: Registration closed or already exists } }
+  /api/v1/events/{id}/teams:
+    post:
+      operationId: createEventTeam
+      summary: Create a team and issue a one-time join code
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '201': { description: Team and one-time join code created }, '409': { description: Registration or team formation unavailable } }
+  /api/v1/events/{id}/teams/join:
+    post:
+      operationId: joinEventTeam
+      summary: Join a registered event team with its one-time code
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Team joined }, '404': { description: Team unavailable } }
+  /api/v1/events/{id}/publish:
+    post:
+      operationId: publishCampusEvent
+      summary: Publish a managed draft event
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Event published }, '403': { description: Organizer access required }, '409': { description: Event is not a draft } }
+  /api/v1/events/{id}/tracks:
+    get:
+      operationId: listEventTracks
+      summary: List visible event tracks
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Event tracks }, '404': { description: Event unavailable } }
+    post:
+      operationId: createEventTrack
+      summary: Add a track to a managed draft event
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '201': { description: Track added }, '403': { description: Organizer access required } }
+  /api/v1/events/{id}/registrations/cancel:
+    post:
+      operationId: cancelEventRegistration
+      summary: Cancel registration and promote an eligible waitlisted participant
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Registration cancelled }, '409': { description: Leave the event team first or registration is unavailable } }
+  /api/v1/events/{id}/submissions:
+    get:
+      operationId: listEventSubmissions
+      summary: List submissions visible to the organizer or the caller's team
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Authorized event receipt summaries } }
+    post:
+      operationId: createEventSubmission
+      summary: Record an immutable non-Git event submission and queue receipt verification
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses: { '201': { description: Receipt time, on-time state, hash, and verification state }, '409': { description: Team or event is not accepting submissions } }
+  /api/v1/events/{id}/exports/participants.csv:
+    get:
+      operationId: exportEventParticipants
+      summary: Download a tenant-scoped formula-safe CSV for event organizers
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Organizer-only CSV export, content: { text/csv: { schema: { type: string } } } }, '403': { description: Organizer access required } }
+  /api/v1/events/{id}/submissions/{submissionID}/retry:
+    post:
+      operationId: retryEventReceiptVerification
+      summary: Requeue verification for the same immutable failed receipt
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: path, name: submissionID, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Receipt verification queued }, '403': { description: Organizer access required } }
+  /api/v1/events/{id}/submissions/{submissionID}/result:
+    post:
+      operationId: saveEventResult
+      summary: Add a basic result to a verified submission before publication
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: path, name: submissionID, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Result saved }, '409': { description: Submission is not verified or results are published } }
+  /api/v1/events/{id}/results/publish:
+    post:
+      operationId: publishEventResults
+      summary: Publish event results after the event has ended
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Results published }, '409': { description: Event has not ended or results are already published } }
   /api/v1/organizations:
     get:
       operationId: listOrganizations
@@ -933,6 +1063,11 @@ components:
       name: X-CSRF-Token
       required: true
       schema: { type: string }
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 200 }
   securitySchemes:
     pblGitCredential:
       type: http
@@ -943,6 +1078,23 @@ components:
       in: cookie
       name: __Host-peergit_session
   schemas:
+    EventCreate:
+      type: object
+      required: [organization_id, title, summary, starts_at, ends_at, registration_opens_at, registration_closes_at, team_deadline, submission_deadline, capacity, team_min, team_max]
+      properties:
+        organization_id: { type: string, format: uuid }
+        title: { type: string, minLength: 3, maxLength: 160 }
+        summary: { type: string, minLength: 1, maxLength: 500 }
+        description: { type: string, maxLength: 12000 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        registration_opens_at: { type: string, format: date-time }
+        registration_closes_at: { type: string, format: date-time }
+        team_deadline: { type: string, format: date-time }
+        submission_deadline: { type: string, format: date-time }
+        capacity: { type: integer, minimum: 1, maximum: 5000 }
+        team_min: { type: integer, minimum: 1, maximum: 20 }
+        team_max: { type: integer, minimum: 1, maximum: 20 }
     PBLOffering:
       type: object
       required: [course_id, term_id, closes_at, phase_one_due, phase_two_due, phase_three_due]
