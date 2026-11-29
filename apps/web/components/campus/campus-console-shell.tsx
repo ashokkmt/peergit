@@ -10,7 +10,7 @@ const consoleLinks = [
   ["/admin/academic-reviews", "Faculty & mentor access"],
   ["/faculty", "Academic workspace"],
   ["/academics/pbl", "PBL teams and audit"],
-  ["/campus/reports", "Cohorts & reports"],
+  ["/campus/reports", "Reports & governance"],
   ["/preview", "Design previews"],
 ] as const;
 

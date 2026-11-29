@@ -13,6 +13,7 @@ import (
 	"peergit/internal/campus"
 	"peergit/internal/events"
 	"peergit/internal/github"
+	"peergit/internal/governance"
 	"peergit/internal/notification"
 	"peergit/internal/platform/config"
 	"peergit/internal/platform/database"
@@ -128,6 +129,7 @@ func run() error {
 			if err := repository.CleanupExpiredGitHubImports(workerCtx, pool); err != nil {
 				logger.ErrorContext(workerCtx, "expired GitHub import cleanup failed", "error", err)
 			}
+			governance.CleanupExpired(workerCtx, pool, logger)
 			select {
 			case <-workerCtx.Done():
 				results <- nil

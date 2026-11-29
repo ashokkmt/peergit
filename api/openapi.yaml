@@ -1056,6 +1056,241 @@ paths:
       responses:
         '202': { description: Accepted or already seen }
         '401': { description: Invalid signature }
+  /api/v1/admin/governance/cases:
+    get:
+      operationId: listModerationCases
+      summary: List the campus moderation queue for moderators with fresh MFA
+      responses:
+        '200': { description: Tenant-scoped case queue, content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } } }
+        '403': { description: Campus role or fresh MFA is required }
+  /api/v1/admin/governance/cases/{id}/decision:
+    post:
+      operationId: decideModerationCase
+      summary: Record a reasoned moderation decision
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, reason]
+              properties:
+                decision: { type: string, enum: [hide_content, no_action] }
+                reason: { type: string, minLength: 5, maxLength: 1000 }
+      responses:
+        '200': { description: Decision recorded in the immutable case timeline }
+        '403': { description: Campus role or fresh MFA is required }
+  /api/v1/governance/cases/{id}/appeals:
+    post:
+      operationId: createModerationAppeal
+      summary: Appeal a moderation decision on the caller's own content
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10, maxLength: 2000 } } }
+      responses:
+        '201': { description: Appeal submitted }
+        '404': { description: Case is unavailable to the caller }
+  /api/v1/me/governance/cases:
+    get:
+      operationId: listMyGovernanceCases
+      summary: List moderation cases concerning the signed-in student
+      responses:
+        '200': { description: Caller-scoped case list, content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } } }
+  /api/v1/governance/cases/{id}/events:
+    get:
+      operationId: listGovernanceCaseEvents
+      summary: Read a case timeline when authorized as its subject or reviewer
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Private immutable case events }
+        '404': { description: Case is unavailable to the caller }
+  /api/v1/admin/governance/appeals:
+    get:
+      operationId: listModerationAppeals
+      summary: List pending campus appeals
+      responses:
+        '200': { description: Tenant-scoped appeal queue }
+  /api/v1/admin/governance/appeals/{id}/decision:
+    post:
+      operationId: decideModerationAppeal
+      summary: Uphold or reverse an appeal with a reason
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [decision, reason], properties: { decision: { type: string, enum: [upheld, reversed] }, reason: { type: string, minLength: 5, maxLength: 1000 } } }
+      responses:
+        '200': { description: Appeal decision recorded }
+  /api/v1/campus/reports/summary:
+    get:
+      operationId: getCampusAggregateSummary
+      summary: Read campus cohort aggregates with groups below five suppressed
+      responses:
+        '200': { description: Suppressed tenant-scoped aggregates }
+        '403': { description: Campus administrator with fresh MFA is required }
+  /api/v1/campus/reports/export-grants:
+    get:
+      operationId: listCampusExportGrants
+      summary: List scoped campus export requests and grants
+      responses:
+        '200': { description: Tenant-scoped export grants }
+    post:
+      operationId: requestCampusExportGrant
+      summary: Request a cohort export for a stated purpose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [scope_id, purpose], properties: { scope_id: { type: string, format: uuid }, purpose: { type: string, minLength: 5, maxLength: 500 } } }
+      responses:
+        '201': { description: Export request awaiting a second administrator's approval }
+  /api/v1/admin/campus/reports/export-grants/{id}/decision:
+    post:
+      operationId: decideCampusExportGrant
+      summary: Approve or reject an export grant with separation of duties
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Export grant decision recorded }
+        '403': { description: Requester cannot approve their own export }
+  /api/v1/campus/reports/export-grants/{id}.csv:
+    get:
+      operationId: downloadCampusAggregateCSV
+      summary: Download an approved, scoped, formula-safe CSV
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: CSV export with no-store caching, content: { text/csv: { schema: { type: string } } } }
+        '404': { description: Grant is unavailable, unapproved, or expired }
+  /api/v1/admin/governance/incidents:
+    get:
+      operationId: listCampusIncidents
+      summary: List tenant-scoped operational incidents
+      responses:
+        '200': { description: Incident list }
+    post:
+      operationId: createCampusIncident
+      summary: Record an incident with a reasoned immutable event
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [title, summary, severity, reason], properties: { title: { type: string, minLength: 3, maxLength: 160 }, summary: { type: string, minLength: 3, maxLength: 2000 }, severity: { type: string, enum: [low, moderate, high, critical] }, reason: { type: string, minLength: 3, maxLength: 1000 } } }
+      responses:
+        '201': { description: Incident recorded }
+  /api/v1/admin/governance/incidents/{id}:
+    patch:
+      operationId: updateCampusIncident
+      summary: Change incident status with a reason
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [state, reason], properties: { state: { type: string, enum: [mitigating, resolved] }, reason: { type: string, minLength: 3, maxLength: 1000 } } }
+      responses:
+        '200': { description: Incident status changed }
+  /api/v1/admin/governance/incidents/{id}/events:
+    get:
+      operationId: listCampusIncidentEvents
+      summary: Read the tenant-scoped immutable incident history
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Private incident event history }
+  /api/v1/me/privacy-requests:
+    get:
+      operationId: listMyPrivacyRequests
+      summary: List the caller's privacy export and deletion requests
+      responses:
+        '200': { description: Caller-scoped privacy requests }
+    post:
+      operationId: createPrivacyRequest
+      summary: Create a data export or account deletion request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [type], properties: { type: { type: string, enum: [export, deletion] }, reason: { type: string, maxLength: 1000 } } }
+      responses:
+        '201': { description: Export ready or deletion pending review }
+  /api/v1/me/privacy-requests/{id}/download:
+    get:
+      operationId: downloadMyPrivacyExport
+      summary: Download the caller's unexpired data export
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: JSON export, content: { application/json: { schema: { type: object } } } }
+        '404': { description: Export is unavailable or expired }
+  /api/v1/admin/governance/privacy-requests:
+    get:
+      operationId: listCampusDeletionRequests
+      summary: List deletion requests awaiting campus review
+      responses:
+        '200': { description: Tenant-scoped deletion requests }
+  /api/v1/admin/governance/privacy-requests/{id}/decision:
+    post:
+      operationId: decideDeletionRequest
+      summary: Approve or reject a deletion request with separation of duties
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Deletion review recorded }
+  /api/v1/admin/governance/privacy-requests/{id}/execute:
+    post:
+      operationId: executeDeletionLedger
+      summary: Execute an approved deletion ledger after ownership transfer
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Deletion ledger completed }
+        '409': { description: Ownership transfer is required }
+  /api/v1/admin/governance/privacy-requests/{id}/replay:
+    post:
+      operationId: replayRestoredDeletionLedger
+      summary: Reapply a completed deletion ledger before restored campus access opens
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Restored personal data was scrubbed again and its ledger completed }
+        '409': { description: Restored ledger is incomplete or ownership transfer is required }
+        '404': { description: Completed deletion request is unavailable }
+  /api/v1/admin/governance/support-grants:
+    get:
+      operationId: listSupportAccessGrants
+      summary: List tenant-scoped support access requests
+      responses:
+        '200': { description: Support grants }
+    post:
+      operationId: requestSupportAccessGrant
+      summary: Request minimum-scope support access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [resource_type, resource_id, reason], properties: { resource_type: { type: string, enum: [case, export, incident, account] }, resource_id: { type: string, format: uuid }, reason: { type: string, minLength: 10, maxLength: 1000 } } }
+      responses:
+        '201': { description: Request awaiting independent approval }
+  /api/v1/admin/governance/support-grants/{id}/decision:
+    post:
+      operationId: decideSupportAccessGrant
+      summary: Approve scoped support access for at most 24 hours or deny it
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [decision, reason], properties: { decision: { type: string, enum: [approved, denied] }, hours: { type: integer, minimum: 1, maximum: 24 }, reason: { type: string, minLength: 5, maxLength: 1000 } } }
+      responses:
+        '200': { description: Support grant decision recorded }
+  /api/v1/admin/governance/support-grants/{id}/resource:
+    get:
+      operationId: readSupportResourceMetadata
+      summary: Read non-content support metadata during an active grant
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Safe resource metadata, with access audited }
+        '403': { description: Grant is not active, scoped, or unexpired }
+
 components:
   parameters:
     CsrfToken:
