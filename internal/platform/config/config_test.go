@@ -66,7 +66,7 @@ func TestConfigValidation(t *testing.T) {
 	valid := Config{
 		AppEnv: "production", HTTPAddr: "127.0.0.1:8080", LogLevel: slog.LevelInfo,
 		DatabaseURL: "postgres://user:pass@localhost/peergit", CursorKey: "0123456789abcdef0123456789abcdef",
-		AppOrigin: "https://example.edu", CookieSecure: true,
+		AppOrigin: "https://example.edu", FacultyOrigin: "https://faculty.example.edu", AdminOrigin: "https://admin.example.edu", CookieSecure: true,
 		SessionHashKey: "0123456789abcdef0123456789abcdef", MFAEncryptionKey: "abcdef0123456789abcdef0123456789",
 		GitHubClientID: "client-id", GitHubClientSecret: "client-secret", GitHubRedirectURL: "https://example.edu/api/v1/auth/github/callback",
 		GitHubRepositoryClientID: "repo-client-id", GitHubRepositoryClientSecret: "repo-client-secret", GitHubRepositoryRedirectURL: "https://example.edu/api/v1/github/authorization/callback",
@@ -76,6 +76,11 @@ func TestConfigValidation(t *testing.T) {
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
+	}
+	sharedPortalHost := valid
+	sharedPortalHost.FacultyOrigin = "https://example.edu:8443"
+	if err := sharedPortalHost.Validate(); err == nil {
+		t.Fatal("portal origins sharing a cookie host were accepted")
 	}
 	for _, cfg := range []Config{
 		{AppEnv: "prod", HTTPAddr: ":8080"},

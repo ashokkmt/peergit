@@ -1,5 +1,7 @@
 # Database migrations
 
+**Change note — 2026-12-03:** Recorded the Phase 8B session-portal baseline and the forward-migration requirement for environments with data to preserve.
+
 Migration filenames use a unique four-digit order and lowercase description. Once applied, a SQL file is immutable: the runner records its SHA-256 checksum and rejects edits. Add a new numbered migration for ordinary schema changes.
 
 Phases 6A and 6B rewrite the pre-release baseline for disposable local development. The affected definitions include 0001, 0004–0009, 0013 and 0015. Existing Phase 6 checksums are intentionally rejected. After confirming the target, reset only the disposable local database using the [run guide](../plans/peergit-run.md#9-stop-inspect-and-reset), then run `go run ./cmd/migrate` twice. Leave applied non-disposable databases intact. There is no 0016 drop migration.
@@ -9,6 +11,8 @@ Run `go run ./cmd/migrate` explicitly after the database is available and before
 Migrations are forward-only by default. Before release, document the application rollback or forward repair alongside any migration that changes stored data. Do not run a reverse migration automatically; it can destroy data written by the new application version.
 
 `0004_identity_campus_media.sql` defines campus tenants/domains, GitHub numeric identities and single-use PKCE login state, hashed server sessions that may have no campus, independent campus email challenges and reviews, campus roles, email-bound invitations, organizations, profiles/skills, versioned consent, encrypted-MFA storage, database rate-limit buckets, upload intents, and tenant-aware media metadata. PeerGit is still pre-production: the user explicitly authorized rewriting this migration definition and resetting only the disposable local PostgreSQL fixture volume for the GitHub signup refactor. Do not apply this reset procedure to staging or production. After the first supported release, treat applied migration definitions as immutable.
+
+`0018_staff_identity.sql` adds the pre-release staff identity model and Phase 8B's `sessions.portal` field. It deletes pre-portal sessions so shared cookies cannot survive the local cutover. This edited baseline is for a fresh disposable local schema only. Before any environment with data to preserve is migrated, add and rehearse a new numbered forward migration that adds the portal field, expires legacy sessions, and supports the approved deployment order; never edit an applied 0018 checksum.
 
 `0005_projects_recruitment.sql` defines campus projects and student collaboration openings, applications, memberships and team invitations. Ordinary projects retain these workflows and their audit and notification records. PBL projects use the academic roster and private or campus-card visibility. The typed project context scopes repository bindings and prevents student-role or invitation rows for PBL projects. Ordinary GitHub imports and recovery retain their existing IDs and installation relations through 0006–0009.
 

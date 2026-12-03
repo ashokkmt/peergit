@@ -1,0 +1,10 @@
+:8088 {
+	@api path /api/* /healthz /readyz /metrics
+	reverse_proxy @api host.docker.internal:8080 {
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+	reverse_proxy host.docker.internal:3000 {
+		header_up Host {http.request.hostport}
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+}

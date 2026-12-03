@@ -51,6 +51,10 @@ export default function LoginPage() {
               Continue with GitHub <span aria-hidden="true">→</span>
             </a>
 
+            <a className="w-fit text-sm font-medium text-link hover:underline" href={`${process.env.NEXT_PUBLIC_FACULTY_ORIGIN ?? "https://faculty.localhost"}/faculty/login`}>
+              Not student? Sign in as faculty
+            </a>
+
             <div className="flex flex-col gap-1.5 p-4 border border-hairline rounded-xl bg-raised text-muted text-[13px] leading-[19px]">
               <p className="text-[13px] font-medium leading-[18px] m-0 text-on-surface">
                 How identity and campus access stay separate

@@ -172,7 +172,7 @@ func (h *Handler) downloadPBLCheckpoint(w http.ResponseWriter, r *http.Request) 
 		WHERE k.team_id=$1 AND k.college_id=$2 AND k.stage=$4 AND ($5
 		 OR EXISTS(SELECT 1 FROM pbl_active_team_members m WHERE m.team_id=k.team_id AND m.user_id=$3)
 		 OR EXISTS(SELECT 1 FROM pbl_active_faculty f WHERE f.team_id=k.team_id AND f.user_id=$3))`,
-		chi.URLParam(r, "team"), s.CollegeID, s.UserID, stage, s.CampusAdmin && s.MFAEnabled && s.MFAFresh).Scan(&key, &sha)
+		chi.URLParam(r, "team"), s.CollegeID, s.UserID, stage, s.CampusAdmin && s.MFAFresh).Scan(&key, &sha)
 	if err != nil {
 		h.fail(w, r, 404, "pbl_checkpoint_unavailable", "the verified archive is unavailable", nil)
 		return
@@ -313,7 +313,7 @@ func (h *Handler) pblReadySource(w http.ResponseWriter, r *http.Request, s ident
 		AND b.is_current AND b.access_state='active' AND ($5
 			OR EXISTS(SELECT 1 FROM pbl_active_team_members m WHERE m.team_id=n.team_id AND m.user_id=$3)
 			OR EXISTS(SELECT 1 FROM pbl_active_faculty f WHERE f.team_id=n.team_id AND f.user_id=$3))`,
-		team, s.CollegeID, s.UserID, h.forge.URL, s.CampusAdmin && s.MFAEnabled && s.MFAFresh).Scan(&name, &repo)
+		team, s.CollegeID, s.UserID, h.forge.URL, s.CampusAdmin && s.MFAFresh).Scan(&name, &repo)
 	if err != nil {
 		h.fail(w, r, 404, "pbl_git_unavailable", "this PBL repository is unavailable", nil)
 		return "", "", false

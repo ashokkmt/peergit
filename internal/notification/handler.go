@@ -360,7 +360,15 @@ func (h *Handler) acquireStream(ctx context.Context, s identity.Session) (string
 }
 func (h *Handler) sessionActive(ctx context.Context, s identity.Session) bool {
 	var active bool
-	err := h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions se JOIN users u ON u.id=se.user_id JOIN colleges c ON c.id=COALESCE(se.college_id,u.college_id) WHERE se.id=$1 AND se.user_id=$2 AND c.id=$3 AND se.expires_at>clock_timestamp() AND u.status='active' AND c.status='active' AND EXISTS(SELECT 1 FROM campus_verifications v WHERE v.college_id=c.id AND v.user_id=u.id AND v.revoked_at IS NULL AND (v.source='administrator_review' OR EXISTS(SELECT 1 FROM campus_emails ce JOIN college_domains d ON d.college_id=ce.college_id AND d.domain=split_part(ce.email_normalized,'@',2) AND d.verified_at IS NOT NULL WHERE ce.id=v.campus_email_id AND ce.verified_at IS NOT NULL))) AND EXISTS(SELECT 1 FROM consent_records co WHERE co.user_id=u.id AND co.purpose='terms' AND co.policy_version='draft-1' AND co.revoked_at IS NULL) AND EXISTS(SELECT 1 FROM consent_records co WHERE co.user_id=u.id AND co.purpose='privacy' AND co.policy_version='draft-1' AND co.revoked_at IS NULL))`, s.ID, s.UserID, s.CollegeID).Scan(&active)
+	err := h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sessions se JOIN users u ON u.id=se.user_id JOIN colleges c ON c.id=COALESCE(se.college_id,u.college_id)
+		WHERE se.id=$1 AND se.user_id=$2 AND c.id=$3 AND se.expires_at>clock_timestamp() AND u.status='active' AND c.status='active'
+		AND (EXISTS(SELECT 1 FROM active_faculty_accounts f WHERE f.college_id=c.id AND f.user_id=u.id)
+			OR (u.account_type='campus' AND EXISTS(SELECT 1 FROM campus_verifications v WHERE v.college_id=c.id AND v.user_id=u.id
+			AND v.revoked_at IS NULL AND (v.source='administrator_review' OR EXISTS(SELECT 1 FROM campus_emails ce JOIN college_domains d ON
+			d.college_id=ce.college_id AND d.domain=split_part(ce.email_normalized,'@',2) AND d.verified_at IS NOT NULL
+			WHERE ce.id=v.campus_email_id AND ce.verified_at IS NOT NULL)))))
+		AND EXISTS(SELECT 1 FROM consent_records co WHERE co.user_id=u.id AND co.purpose='terms' AND co.policy_version='draft-1' AND co.revoked_at IS NULL)
+		AND EXISTS(SELECT 1 FROM consent_records co WHERE co.user_id=u.id AND co.purpose='privacy' AND co.policy_version='draft-1' AND co.revoked_at IS NULL))`, s.ID, s.UserID, s.CollegeID).Scan(&active)
 	return err == nil && active
 }
 

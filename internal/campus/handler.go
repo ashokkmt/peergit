@@ -35,10 +35,10 @@ func (h *Handler) Register(r chi.Router) {
 	r.Group(func(private chi.Router) {
 		private.Use(h.auth.Middleware)
 		private.Get("/organizations", h.organizations)
-		private.Get("/me/onboarding", h.onboarding)
-		private.With(h.auth.RequireCSRF).Post("/me/campus-verification/challenges", h.startCampusChallenge)
-		private.With(h.auth.RequireCSRF).Post("/me/campus-verification/confirm", h.confirmCampusChallenge)
-		private.With(h.auth.RequireCSRF).Post("/me/campus-review-requests", h.createCampusReview)
+		private.With(h.auth.StudentOnly).Get("/me/onboarding", h.onboarding)
+		private.With(h.auth.StudentOnly, h.auth.RequireCSRF).Post("/me/campus-verification/challenges", h.startCampusChallenge)
+		private.With(h.auth.StudentOnly, h.auth.RequireCSRF).Post("/me/campus-verification/confirm", h.confirmCampusChallenge)
+		private.With(h.auth.StudentOnly, h.auth.RequireCSRF).Post("/me/campus-review-requests", h.createCampusReview)
 		private.Get("/admin/campus-review-requests", h.listCampusReviews)
 		private.With(h.auth.RequireCSRF).Post("/admin/campus-review-requests/{id}/decision", h.decideCampusReview)
 		private.With(h.auth.RequireCSRF).Post("/admin/invitations", h.createInvitation)
@@ -481,8 +481,8 @@ func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (identity.Sessio
 		h.fail(w, r, http.StatusForbidden, "policy_consent_required", "accept the Terms and Privacy Notice to continue", nil)
 		return s, false
 	}
-	if !s.MFAEnabled || !s.MFAFresh {
-		h.fail(w, r, http.StatusForbidden, "mfa_required", "verify multi-factor authentication to continue", nil)
+	if !s.MFAFresh {
+		h.fail(w, r, http.StatusForbidden, "mfa_required", "verify your administrator sign-in to continue", nil)
 		return s, false
 	}
 	return s, true
@@ -493,14 +493,14 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, status int, code,
 }
 func validRole(role string) bool {
 	switch role {
-	case "student", "faculty", "alumni_mentor", "moderator", "campus_admin":
+	case "student", "moderator", "campus_admin":
 		return true
 	}
 	return false
 }
 func validExternal(kind string) bool {
 	switch kind {
-	case "mentor", "organization_guest":
+	case "organization_guest":
 		return true
 	}
 	return false

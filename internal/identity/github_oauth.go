@@ -188,7 +188,7 @@ func (h *Handler) githubCallback(w http.ResponseWriter, r *http.Request) {
 		h.err.Handle(w, r, err)
 		return
 	}
-	_, err = h.pool.Exec(r.Context(), `INSERT INTO sessions(user_id,college_id,token_hash,csrf_hash,expires_at) VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5)`, userID, collegeID, keyedHash([]byte(h.cfg.SessionHashKey), []byte(session)), keyedHash([]byte(h.cfg.SessionHashKey), []byte(csrf)), expires)
+	_, err = h.pool.Exec(r.Context(), `INSERT INTO sessions(user_id,college_id,portal,token_hash,csrf_hash,expires_at) VALUES($1,NULLIF($2,'')::uuid,'student',$3,$4,$5)`, userID, collegeID, keyedHash([]byte(h.cfg.SessionHashKey), []byte(session)), keyedHash([]byte(h.cfg.SessionHashKey), []byte(csrf)), expires)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -225,7 +225,7 @@ func (h *Handler) acceptExternalInvitation(ctx context.Context, tokenHash []byte
 	if accountType == "campus" {
 		return nil
 	}
-	if accountType != "external" {
+	if accountType != "external" || kind != "organization_guest" {
 		return errormanager.New(http.StatusForbidden, "invitation_invalid", "this invitation cannot be accepted", nil)
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO external_college_access(college_id,user_id,access_kind) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, collegeID, userID, kind); err != nil {

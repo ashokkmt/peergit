@@ -63,29 +63,38 @@ func TestPhase6APBLRelease(t *testing.T) {
 	other := id(`INSERT INTO colleges(slug,name) VALUES('pbl-other','Other Test Campus') RETURNING id::text`)
 	key := []byte("phase 6a synthetic integration signing key")
 	actors := map[string]string{}
-	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider"} {
+	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider", "otherfaculty"} {
 		college := tenant
-		if actor == "outsider" {
+		if actor == "outsider" || actor == "otherfaculty" {
 			college = other
 		}
-		uid := id(`INSERT INTO users(college_id,email,email_normalized,display_name,handle,account_type)
-			VALUES($1,$2,$2,$3,$3,'campus') RETURNING id::text`, college, actor+"@fixtures.test", actor)
+		account := "campus"
+		if actor == "faculty" || actor == "coordinator" || actor == "otherfaculty" {
+			account = "faculty"
+		}
+		uid := id(`INSERT INTO users(college_id,email,email_normalized,display_name,handle,account_type,email_verified_at)
+			VALUES($1,$2,$2,$3,$3,$4,now()) RETURNING id::text`, college, actor+"@fixtures.test", actor, account)
 		actors[actor] = uid
-		execSQL(`INSERT INTO campus_verifications(college_id,user_id,source) VALUES($1,$2,'administrator_review')`, college, uid)
+		if account == "faculty" {
+			execSQL(`INSERT INTO staff_credentials(user_id,password_salt,password_hash) VALUES($1,decode(repeat('aa',16),'hex'),decode(repeat('bb',32),'hex'))`, uid)
+		} else {
+			execSQL(`INSERT INTO campus_verifications(college_id,user_id,source) VALUES($1,$2,'administrator_review')`, college, uid)
+		}
 		execSQL(`INSERT INTO consent_records(user_id,purpose,policy_version) VALUES($1,'terms','draft-1'),($1,'privacy','draft-1')`, uid)
 		execSQL(`INSERT INTO sessions(user_id,college_id,token_hash,csrf_hash,expires_at,mfa_verified_at)
 			VALUES($1,$2,$3,$4,now()+interval '1 hour',CASE WHEN $5='coordinator' THEN now() ELSE NULL END)`,
 			uid, college, sessionHash(key, actor), sessionCSRFHash(key, actor), actor)
 	}
-	execSQL(`INSERT INTO campus_roles(college_id,user_id,role) VALUES($1,$2,'campus_admin')`, tenant, actors["coordinator"])
+	execSQL(`INSERT INTO campus_roles(college_id,user_id,role) VALUES($1,$2,'pbl_coordinator')`, tenant, actors["coordinator"])
 	execSQL(`INSERT INTO mfa_credentials(user_id,encrypted_secret,enabled_at) VALUES($1,decode(repeat('00',32),'hex'),now())`, actors["coordinator"])
 	execSQL(`INSERT INTO faculty_profiles(college_id,user_id,title,status,verified_by) VALUES($1,$2,'Instructor','active',$3),($1,$3,'Coordinator','active',$3)`,
 		tenant, actors["faculty"], actors["coordinator"])
+	execSQL(`INSERT INTO faculty_profiles(college_id,user_id,title,status) VALUES($1,$2,'Other Instructor','active')`, other, actors["otherfaculty"])
 	term := id(`INSERT INTO academic_terms(college_id,label,starts_at,ends_at,created_by)
 		VALUES($1,'Term 1',current_date,current_date+90,$2) RETURNING id::text`, tenant, actors["coordinator"])
 	offerings := map[string]string{}
 	for _, subject := range []string{"OS", "DBMS"} {
-		course := id(`INSERT INTO academic_courses(college_id,course_code,title,created_by) VALUES($1,$2,$3,$4) RETURNING id::text`,
+		course := id(`INSERT INTO academic_courses(college_id,course_code,title,created_by,is_pbl) VALUES($1,$2,$3,$4,true) RETURNING id::text`,
 			tenant, subject, "Course "+subject, actors["coordinator"])
 		cohort := id(`INSERT INTO academic_cohorts(college_id,course_id,term_id,label,created_by) VALUES($1,$2,$3,'A1',$4) RETURNING id::text`,
 			tenant, course, term, actors["coordinator"])
@@ -154,7 +163,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 		_ = json.Unmarshal(res.Body.Bytes(), &envelope)
 		return envelope.Data
 	}
-	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider"} {
+	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider", "otherfaculty"} {
 		csrf[actor] = do(actor, "GET", "/session", nil, 200)["csrf_token"].(string)
 	}
 	root := "/academic/pbl"
@@ -190,6 +199,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 		do("coordinator", "PUT", base+"/roster", match("leader", "outsider"), 409)
 		do("coordinator", "PUT", base+"/roster", match("leader", "member"), 200)
 		do("leader", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["faculty"]}, 403)
+		do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["otherfaculty"]}, 404)
 		do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["faculty"]}, 200)
 		memberView, _ := json.Marshal(do("member", "GET", root, nil, 200))
 		if bytes.Contains(memberView, []byte("PRIVATE-")) || bytes.Contains(memberView, []byte("roll_number")) {
@@ -201,6 +211,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 	teamRoom := do("member", "POST", base+"/rooms/team", map[string]string{}, 201)["id"].(string)
 	do("member", "POST", "/conversations/"+teamRoom+"/messages", map[string]string{"client_message_id": "00000000-0000-7000-8000-000000000017", "body": "Coursework update"}, 201)
 	do("faculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 200)
+	do("otherfaculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 404)
 	do("outsider", "GET", "/conversations/"+room+"/messages", nil, 404)
 	do("leader", "POST", base+"/idea", map[string]string{"idea": "Compare indexing strategies."}, 200)
 	do("faculty", "PUT", base+"/idea", map[string]string{"decision": "approved", "feedback": "Compare the query plans."}, 200)
@@ -303,6 +314,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		req.Header.Set("X-PeerGit-Portal", "pbl.test")
 		req.AddCookie(&http.Cookie{Name: "peergit_session", Value: "leader"})
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -361,6 +373,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 	do("leader", "POST", base+"/work", map[string]any{"action": "merge", "number": number, "sha": head}, 200)
 	do("coordinator", "GET", base+"/work?kind=pulls&number=2", nil, 200)
 	download := httptest.NewRequest("GET", svr.URL+"/api/v1"+base+"/checkpoints/1/download", nil)
+	download.Header.Set("X-PeerGit-Portal", "pbl.test")
 	download.AddCookie(&http.Cookie{Name: "peergit_session", Value: "coordinator"})
 	archive := httptest.NewRecorder()
 	router.ServeHTTP(archive, download)

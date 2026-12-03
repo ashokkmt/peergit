@@ -96,17 +96,62 @@ paths:
   /api/v1/session:
     get:
       operationId: currentSession
-      summary: Read authentication and onboarding state; return a fresh CSRF token
+      summary: Read portal-safe authentication state and return a fresh CSRF token
+      description: Returns the session portal and configured origin switch links without profile details.
       responses:
         '200': { description: Authenticated or anonymous session state }
   /api/v1/me:
     get:
+      description: Student portal only. Faculty and administrator profile data is available only through its staff portal.
       operationId: currentProfile
       summary: Read the current account profile, skills, roles, and consent state
       security: [{ sessionCookie: [] }]
       responses:
         '200': { description: Profile data }
         '401': { description: Authentication required }
+        '403': { description: Student portal access required }
+  /api/v1/faculty/me:
+    get:
+      operationId: currentFacultyProfile
+      summary: Read the signed-in faculty member's own profile
+      description: Faculty portal only; returns title, department and college context.
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Faculty profile }
+        '401': { description: Missing or invalid portal session }
+        '403': { description: Faculty portal access required }
+  /api/v1/admin/departments:
+    get:
+      operationId: listDepartments
+      summary: List departments in the administrator's college
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Department catalog }
+        '401': { description: Missing or invalid portal session }
+        '403': { description: Administrator permission and a recent verified sign-in required }
+    post:
+      operationId: createDepartment
+      summary: Create an audited department
+      description: Requires the admin portal, current CSRF token and a recent email-code or authenticator-verified sign-in. Slugs are unique within a college.
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 160 }
+                slug: { type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+                college_id: { type: string, format: uuid, description: Required for a platform administrator; ignored for a college administrator. }
+      responses:
+        '201': { description: Department created }
+        '400': { description: Invalid department fields }
+        '401': { description: Missing or invalid portal session }
+        '403': { description: Administrator permission, college scope or recent verified sign-in required }
+        '409': { description: Department slug already exists }
   /api/v1/me/profile:
     patch:
       operationId: updateProfile
@@ -332,7 +377,7 @@ paths:
             schema: { $ref: '#/components/schemas/InvitationCreate' }
       responses:
         '201': { description: Invitation created; URL returned once to the administrator }
-        '403': { description: Campus administrator, consent, and recent MFA required }
+        '403': { description: Campus administrator, consent, and a recent email-code or authenticator-verified sign-in required }
   /api/v1/admin/invitations/{id}/revoke:
     post:
       operationId: revokeInvitation
@@ -1132,7 +1177,7 @@ paths:
       summary: Read campus cohort aggregates with groups below five suppressed
       responses:
         '200': { description: Suppressed tenant-scoped aggregates }
-        '403': { description: Campus administrator with fresh MFA is required }
+        '403': { description: Campus administrator with a recent verified sign-in is required }
   /api/v1/campus/reports/export-grants:
     get:
       operationId: listCampusExportGrants

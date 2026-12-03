@@ -44,8 +44,8 @@ func NewHandler(pool *pgxpool.Pool, store *storage.Store, auth *identity.Handler
 func (h *Handler) Register(r chi.Router) {
 	r.Group(func(private chi.Router) {
 		private.Use(h.auth.Middleware)
-		private.With(h.auth.RequireCSRF).Post("/media/intents", h.createUploadIntent)
-		private.With(h.auth.RequireCSRF).Post("/media/intents/{intent}/content", h.upload)
+		private.With(h.auth.StudentOnly, h.auth.RequireCSRF).Post("/media/intents", h.createUploadIntent)
+		private.With(h.auth.StudentOnly, h.auth.RequireCSRF).Post("/media/intents/{intent}/content", h.upload)
 		private.Get("/media/{id}", h.download)
 	})
 }

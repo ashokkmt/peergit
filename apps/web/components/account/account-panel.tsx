@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { fetchSession, readApiEnvelope } from "@/lib/http";
+import { MFAEnrollment } from "@/components/account/mfa-enrollment";
 
 type Me = {
   id: string;
@@ -625,7 +626,7 @@ export function AccountPanel({ section = "profile" }: { section?: "profile" | "s
           <p className="text-sm leading-[21px] text-muted m-0">
             {me.mfa_enabled
               ? "Authenticator protection is enabled."
-              : "Set up an authenticator before using campus administration."}
+              : "Add an authenticator for stronger account protection. This is optional."}
           </p>
           {!mfaSecret && !me.mfa_enabled && (
             <div>
@@ -655,9 +656,7 @@ export function AccountPanel({ section = "profile" }: { section?: "profile" | "s
           )}
           {mfaSecret && (
             <form className="grid gap-3.5" onSubmit={submitMFA}>
-              <p className="text-[13px] leading-[19px] m-0">
-                Setup secret: <code>{mfaSecret}</code>
-              </p>
+              <MFAEnrollment secret={mfaSecret} email={me.email} />
               <label className={fieldClass}>
                 6-digit authenticator code
                 <input

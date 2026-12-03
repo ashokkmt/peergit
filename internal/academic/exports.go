@@ -37,7 +37,7 @@ func (h *Handler) exportPBLAudit(w http.ResponseWriter, r *http.Request) {
 	var confirmedTeam string
 	err = tx.QueryRow(ctx, `SELECT t.id::text FROM pbl_teams t WHERE t.id=$1 AND t.college_id=$2 AND t.confirmed_at IS NOT NULL AND
 		($4 OR EXISTS(SELECT 1 FROM pbl_active_faculty f WHERE f.team_id=t.id AND f.user_id=$3))`,
-		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAEnabled && s.MFAFresh).Scan(&confirmedTeam)
+		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAFresh).Scan(&confirmedTeam)
 	if err != nil {
 		h.pblFailure(w, r, err)
 		return
@@ -126,9 +126,9 @@ func (h *Handler) createExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var authorized bool
 	if in.Type == "call" {
-		err = h.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM academic_calls c WHERE c.id=$1 AND c.college_id=$2 AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id AND fp.status='active' WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))`, in.CallID, s.CollegeID, s.UserID, s.CampusAdmin).Scan(&authorized)
+		err = h.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM academic_calls c WHERE c.id=$1 AND c.college_id=$2 AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))`, in.CallID, s.CollegeID, s.UserID, s.CampusAdmin).Scan(&authorized)
 	} else {
-		err = h.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM academic_program_cohorts pc JOIN academic_calls c ON c.id=pc.call_id AND c.college_id=pc.college_id WHERE pc.id=$1 AND pc.college_id=$2 AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id AND fp.status='active' WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))`, in.CohortID, s.CollegeID, s.UserID, s.CampusAdmin).Scan(&authorized)
+		err = h.pool.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM academic_program_cohorts pc JOIN academic_calls c ON c.id=pc.call_id AND c.college_id=pc.college_id WHERE pc.id=$1 AND pc.college_id=$2 AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))`, in.CohortID, s.CollegeID, s.UserID, s.CampusAdmin).Scan(&authorized)
 	}
 	if err != nil {
 		h.err.Handle(w, r, err)
@@ -241,7 +241,7 @@ func (h *Handler) downloadExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var digest string
-	err := h.pool.QueryRow(r.Context(), `SELECT e.csv_content,e.csv_sha256 FROM academic_exports e WHERE e.id=$1 AND e.college_id=$2 AND e.requested_by=$3 AND e.state='ready' AND e.expires_at>now() AND ((e.export_type='call' AND EXISTS(SELECT 1 FROM academic_calls c WHERE c.id=e.call_id AND c.college_id=e.college_id AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id AND fp.status='active' WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))) OR (e.export_type='cohort' AND EXISTS(SELECT 1 FROM academic_program_cohorts pc JOIN academic_calls c ON c.id=pc.call_id AND c.college_id=pc.college_id WHERE pc.id=e.cohort_id AND pc.college_id=e.college_id AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id AND fp.status='active' WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))))`, chi.URLParam(r, "id"), s.CollegeID, s.UserID, s.CampusAdmin).Scan(&body, &digest)
+	err := h.pool.QueryRow(r.Context(), `SELECT e.csv_content,e.csv_sha256 FROM academic_exports e WHERE e.id=$1 AND e.college_id=$2 AND e.requested_by=$3 AND e.state='ready' AND e.expires_at>now() AND ((e.export_type='call' AND EXISTS(SELECT 1 FROM academic_calls c WHERE c.id=e.call_id AND c.college_id=e.college_id AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))) OR (e.export_type='cohort' AND EXISTS(SELECT 1 FROM academic_program_cohorts pc JOIN academic_calls c ON c.id=pc.call_id AND c.college_id=pc.college_id WHERE pc.id=e.cohort_id AND pc.college_id=e.college_id AND (c.created_by=$3 OR $4 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id WHERE cr.call_id=c.id AND cr.reviewer_id=$3)))))`, chi.URLParam(r, "id"), s.CollegeID, s.UserID, s.CampusAdmin).Scan(&body, &digest)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -293,14 +293,13 @@ func (h *Handler) academicDigest(w http.ResponseWriter, r *http.Request) {
 		h.err.Handle(w, r, err)
 		return
 	}
-	var assignmentsDue, reviewsPending, mentorshipRequests int
+	var assignmentsDue, reviewsPending int
 	err = h.pool.QueryRow(r.Context(), `SELECT
 		(SELECT count(*) FROM academic_assignments a JOIN academic_cohorts co ON co.id=a.cohort_id AND co.college_id=a.college_id JOIN academic_enrollments e ON e.cohort_id=co.id AND e.user_id=$2 AND e.status='active' WHERE a.college_id=$1 AND a.status='open' AND a.due_at BETWEEN now() AND now()+interval '7 days'),
-		(SELECT count(*) FROM academic_call_applications a JOIN academic_call_reviewers cr ON cr.call_id=a.call_id AND cr.reviewer_id=$2 WHERE a.college_id=$1 AND a.state IN ('submitted','under_review') AND a.submitted_at>=now()-interval '7 days'),
-		(SELECT count(*) FROM mentorship_requests mr JOIN mentor_profiles mp ON mp.id=mr.mentor_profile_id AND mp.college_id=mr.college_id WHERE mr.college_id=$1 AND mp.user_id=$2 AND mr.state='requested' AND (mp.college_id=(SELECT college_id FROM users WHERE id=$2) OR EXISTS(SELECT 1 FROM external_college_access ea WHERE ea.user_id=$2 AND ea.college_id=$1 AND ea.access_kind='mentor' AND ea.revoked_at IS NULL)))`, s.CollegeID, s.UserID).Scan(&assignmentsDue, &reviewsPending, &mentorshipRequests)
+		(SELECT count(*) FROM academic_call_applications a JOIN academic_call_reviewers cr ON cr.call_id=a.call_id AND cr.reviewer_id=$2 WHERE a.college_id=$1 AND a.state IN ('submitted','under_review') AND a.submitted_at>=now()-interval '7 days')`, s.CollegeID, s.UserID).Scan(&assignmentsDue, &reviewsPending)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
 	}
-	_ = response.OK(w, map[string]any{"cadence": cadence, "period_days": 7, "summary": map[string]int{"assignments_due": assignmentsDue, "reviews_pending": reviewsPending, "mentorship_requests": mentorshipRequests}, "includes_message_text": false})
+	_ = response.OK(w, map[string]any{"cadence": cadence, "period_days": 7, "summary": map[string]int{"assignments_due": assignmentsDue, "reviews_pending": reviewsPending}, "includes_message_text": false})
 }

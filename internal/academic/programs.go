@@ -17,7 +17,7 @@ func (h *Handler) listCalls(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT c.id::text,c.kind,c.title,c.description,c.eligibility,c.capacity,c.closes_at,c.status,($3 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id AND fp.status='active' WHERE cr.call_id=c.id AND cr.reviewer_id=$2)) FROM academic_calls c WHERE c.college_id=$1 AND c.status IN ('open','closed') ORDER BY c.closes_at NULLS LAST,c.id LIMIT 100`, s.CollegeID, s.UserID, s.CampusAdmin)
+	rows, err := h.pool.Query(r.Context(), `SELECT c.id::text,c.kind,c.title,c.description,c.eligibility,c.capacity,c.closes_at,c.status,($3 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id WHERE cr.call_id=c.id AND cr.reviewer_id=$2)) FROM academic_calls c WHERE c.college_id=$1 AND c.status IN ('open','closed') ORDER BY c.closes_at NULLS LAST,c.id LIMIT 100`, s.CollegeID, s.UserID, s.CampusAdmin)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -47,7 +47,7 @@ func (h *Handler) listProgramCohorts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT pc.id::text,pc.call_id::text,c.title,pc.label,pc.starts_at,pc.ends_at,(SELECT count(*) FROM academic_program_cohort_projects cp WHERE cp.cohort_id=pc.id) FROM academic_program_cohorts pc JOIN academic_calls c ON c.id=pc.call_id AND c.college_id=pc.college_id WHERE pc.college_id=$1 AND (c.created_by=$2 OR $3 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id AND fp.status='active' WHERE cr.call_id=c.id AND cr.reviewer_id=$2)) ORDER BY pc.created_at DESC,pc.id LIMIT 200`, s.CollegeID, s.UserID, s.CampusAdmin)
+	rows, err := h.pool.Query(r.Context(), `SELECT pc.id::text,pc.call_id::text,c.title,pc.label,pc.starts_at,pc.ends_at,(SELECT count(*) FROM academic_program_cohort_projects cp WHERE cp.cohort_id=pc.id) FROM academic_program_cohorts pc JOIN academic_calls c ON c.id=pc.call_id AND c.college_id=pc.college_id WHERE pc.college_id=$1 AND (c.created_by=$2 OR $3 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=c.college_id WHERE cr.call_id=c.id AND cr.reviewer_id=$2)) ORDER BY pc.created_at DESC,pc.id LIMIT 200`, s.CollegeID, s.UserID, s.CampusAdmin)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -93,7 +93,7 @@ func (h *Handler) listApplications(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT a.id::text,a.project_id::text,p.title,a.applicant_id::text,u.display_name,a.statement,a.state,a.submitted_at,COALESCE(r.recommendation,'') FROM academic_call_applications a JOIN projects p ON p.id=a.project_id AND p.college_id=a.college_id JOIN users u ON u.id=a.applicant_id LEFT JOIN academic_call_reviews r ON r.application_id=a.id AND r.reviewer_id=$3 WHERE a.call_id=$1 AND a.college_id=$2 AND (a.applicant_id=$3 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN faculty_profiles fp ON fp.user_id=cr.reviewer_id AND fp.college_id=a.college_id AND fp.status='active' WHERE cr.call_id=a.call_id AND cr.reviewer_id=$3) OR $4) ORDER BY a.submitted_at,a.id LIMIT 200`, chi.URLParam(r, "id"), s.CollegeID, s.UserID, s.CampusAdmin)
+	rows, err := h.pool.Query(r.Context(), `SELECT a.id::text,a.project_id::text,p.title,a.applicant_id::text,u.display_name,a.statement,a.state,a.submitted_at,COALESCE(r.recommendation,'') FROM academic_call_applications a JOIN projects p ON p.id=a.project_id AND p.college_id=a.college_id JOIN users u ON u.id=a.applicant_id LEFT JOIN academic_call_reviews r ON r.application_id=a.id AND r.reviewer_id=$3 WHERE a.call_id=$1 AND a.college_id=$2 AND (a.applicant_id=$3 OR EXISTS(SELECT 1 FROM academic_call_reviewers cr JOIN active_faculty_accounts fp ON fp.user_id=cr.reviewer_id AND fp.college_id=a.college_id WHERE cr.call_id=a.call_id AND cr.reviewer_id=$3) OR $4) ORDER BY a.submitted_at,a.id LIMIT 200`, chi.URLParam(r, "id"), s.CollegeID, s.UserID, s.CampusAdmin)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -194,7 +194,7 @@ func (h *Handler) assignReviewer(w http.ResponseWriter, r *http.Request) {
 		h.err.Handle(w, r, err)
 		return
 	}
-	tag, err := h.pool.Exec(r.Context(), `INSERT INTO academic_call_reviewers(college_id,call_id,reviewer_id,assigned_by) SELECT c.college_id,c.id,$3,$4 FROM academic_calls c WHERE c.id=$1 AND c.college_id=$2 AND EXISTS(SELECT 1 FROM faculty_profiles fp WHERE fp.college_id=c.college_id AND fp.user_id=$4 AND fp.status='active') AND EXISTS(SELECT 1 FROM faculty_profiles fp WHERE fp.college_id=c.college_id AND fp.user_id=$3 AND fp.status='active') AND $3<>$4 ON CONFLICT DO NOTHING`, chi.URLParam(r, "id"), s.CollegeID, in.UserID, s.UserID)
+	tag, err := h.pool.Exec(r.Context(), `INSERT INTO academic_call_reviewers(college_id,call_id,reviewer_id,assigned_by) SELECT c.college_id,c.id,$3,$4 FROM academic_calls c WHERE c.id=$1 AND c.college_id=$2 AND (c.created_by=$4 OR $5) AND EXISTS(SELECT 1 FROM active_faculty_accounts fp WHERE fp.college_id=c.college_id AND fp.user_id=$3) AND $3<>$4 ON CONFLICT DO NOTHING`, chi.URLParam(r, "id"), s.CollegeID, in.UserID, s.UserID, s.CampusAdmin)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return

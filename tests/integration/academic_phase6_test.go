@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,10 +21,10 @@ import (
 	"peergit/migrations"
 )
 
-func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
+func TestPhase6AcademicAccessAndPrograms(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to run Phase 6 mentorship and access checks")
+		t.Skip("set TEST_DATABASE_URL to run Phase 6 academic access and program checks")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -50,10 +49,10 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 	users := map[string]string{}
 	tokens := map[string]string{}
 	key := []byte("phase6 integration session signing key")
-	for _, actor := range []string{"student", "admin", "external"} {
+	for _, actor := range []string{"student", "admin", "reviewer"} {
 		collegeID, accountType := college, "campus"
-		if actor == "external" {
-			collegeID, accountType = "", "external"
+		if actor == "reviewer" {
+			accountType = "faculty"
 		}
 		email := actor + "+" + stamp + "@phase6.test"
 		var userID string
@@ -61,7 +60,7 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		users[actor] = userID
-		if actor != "external" {
+		if actor != "reviewer" {
 			if _, err := pool.Exec(ctx, `INSERT INTO campus_verifications(college_id,user_id,source) VALUES($1,$2,'administrator_review')`, college, userID); err != nil {
 				t.Fatal(err)
 			}
@@ -81,11 +80,10 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO mfa_credentials(user_id,encrypted_secret,enabled_at) VALUES($1,decode(repeat('00',32),'hex'),now())`, users["admin"]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO external_college_access(college_id,user_id,access_kind) VALUES($1,$2,'mentor')`, college, users["external"]); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO staff_credentials(user_id,password_salt,password_hash) VALUES($1,decode(repeat('aa',16),'hex'),decode(repeat('bb',32),'hex'))`, users["reviewer"]); err != nil {
 		t.Fatal(err)
 	}
-	var profileID string
-	if err := pool.QueryRow(ctx, `INSERT INTO mentor_profiles(college_id,user_id,status) VALUES($1,$2,'pending') RETURNING id::text`, college, users["external"]).Scan(&profileID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO faculty_profiles(college_id,user_id,title,status) VALUES($1,$2,'Reviewer','active')`, college, users["reviewer"]); err != nil {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -129,126 +127,11 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 		router.ServeHTTP(res, req)
 		return res
 	}
-	approved := do("admin", http.MethodPost, "/admin/mentor-profiles/"+profileID+"/decision", map[string]string{"decision": "approved"})
-	if approved.Code != http.StatusOK {
-		t.Fatalf("mentor approval status=%d body=%s", approved.Code, approved.Body.String())
-	}
-	projectIDs := make([]string, 2)
-	for i := range projectIDs {
-		if err := pool.QueryRow(ctx, `INSERT INTO projects(college_id,slug,title,summary,project_type,visibility,lifecycle,created_by) VALUES($1,$2,$3,'A project for mentorship testing','side_project','private','active',$4) RETURNING id::text`, college, fmt.Sprintf("phase6-project-%d-%s", i, stamp), fmt.Sprintf("Mentorship Test Project %d", i), users["student"]).Scan(&projectIDs[i]); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role) VALUES($1,$2,$3,'owner')`, college, projectIDs[i], users["student"]); err != nil {
-			t.Fatal(err)
+	for _, route := range []string{"/mentors", "/me/mentor-profile", "/me/faculty-verification-requests", "/admin/faculty-verification-requests"} {
+		if res := do("student", http.MethodGet, route, nil); res.Code != http.StatusNotFound {
+			t.Fatalf("retired route %s: got %d", route, res.Code)
 		}
 	}
-	requestIDs := make([]string, 2)
-	for i, projectID := range projectIDs {
-		created := do("student", http.MethodPost, "/projects/"+projectID+"/mentorship-requests", map[string]string{"mentor_id": profileID, "learning_goal": fmt.Sprintf("Please review my project approach %d", i)})
-		if created.Code != http.StatusCreated {
-			t.Fatalf("mentorship request %d status=%d body=%s", i, created.Code, created.Body.String())
-		}
-		var envelope struct {
-			Data struct {
-				ID string `json:"id"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(created.Body.Bytes(), &envelope); err != nil {
-			t.Fatal(err)
-		}
-		requestIDs[i] = envelope.Data.ID
-	}
-	endsAt := time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339)
-	results := make([]int, len(requestIDs))
-	var wait sync.WaitGroup
-	for i, requestID := range requestIDs {
-		wait.Add(1)
-		go func(index int, id string) {
-			defer wait.Done()
-			res := do("external", http.MethodPost, "/mentorship-requests/"+id+"/decision", map[string]string{"decision": "accepted", "ends_at": endsAt})
-			results[index] = res.Code
-		}(i, requestID)
-	}
-	wait.Wait()
-	accepted := 0
-	var conversationID, acceptedRequestID string
-	for i, code := range results {
-		if code == http.StatusOK {
-			accepted++
-			var row struct {
-				ConversationID string `json:"conversation_id"`
-			}
-			if err := pool.QueryRow(ctx, `SELECT id::text FROM mentorship_conversations WHERE mentorship_request_id=$1`, requestIDs[i]).Scan(&row.ConversationID); err != nil {
-				t.Fatal(err)
-			}
-			conversationID = row.ConversationID
-			acceptedRequestID = requestIDs[i]
-		} else if code != http.StatusConflict {
-			t.Errorf("concurrent acceptance status=%d, want 200 or 409", code)
-		}
-	}
-	if accepted != 1 {
-		t.Fatalf("accepted engagements=%d, want exactly one (responses=%v)", accepted, results)
-	}
-	guessed := do("external", http.MethodGet, "/mentorship/conversations/00000000-0000-4000-8000-000000000099/messages", nil)
-	if guessed.Code != http.StatusNotFound {
-		t.Fatalf("guessed conversation status=%d body=%s, want 404", guessed.Code, guessed.Body.String())
-	}
-	sent := do("student", http.MethodPost, "/mentorship/conversations/"+conversationID+"/messages", map[string]string{"client_message_id": "6f8c83e0-7a79-4a80-9574-58bbfcdbe179", "body": "Could you review the project architecture?"})
-	if sent.Code != http.StatusCreated {
-		t.Fatalf("mentorship message send status=%d body=%s", sent.Code, sent.Body.String())
-	}
-	var messageEnvelope struct {
-		Data struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(sent.Body.Bytes(), &messageEnvelope); err != nil {
-		t.Fatal(err)
-	}
-	reported := do("external", http.MethodPost, "/mentorship/conversations/"+conversationID+"/reports", map[string]string{"message_id": messageEnvelope.Data.ID, "reason": "other", "details": "fixture report"})
-	if reported.Code != http.StatusCreated {
-		t.Fatalf("mentorship report status=%d body=%s", reported.Code, reported.Body.String())
-	}
-	read := do("student", http.MethodGet, "/mentorship/conversations/"+conversationID+"/messages", nil)
-	if read.Code != http.StatusOK {
-		t.Fatalf("student conversation read status=%d body=%s", read.Code, read.Body.String())
-	}
-	if _, err := pool.Exec(ctx, `UPDATE external_college_access SET revoked_at=now() WHERE college_id=$1 AND user_id=$2 AND access_kind='mentor'`, college, users["external"]); err != nil {
-		t.Fatal(err)
-	}
-	var requestState, conversationState string
-	if err := pool.QueryRow(ctx, `SELECT mr.state,mc.state FROM mentorship_requests mr JOIN mentorship_conversations mc ON mc.mentorship_request_id=mr.id WHERE mr.id=$1`, acceptedRequestID).Scan(&requestState, &conversationState); err != nil {
-		t.Fatal(err)
-	}
-	if requestState != "revoked" || conversationState != "closed" {
-		t.Fatalf("revoked mentor request=%q conversation=%q, want revoked/closed", requestState, conversationState)
-	}
-	denied := do("external", http.MethodGet, "/mentorship/conversations/"+conversationID+"/messages", nil)
-	if denied.Code != http.StatusNotFound {
-		t.Fatalf("revoked mentor read status=%d body=%s, want 404", denied.Code, denied.Body.String())
-	}
-	blocked := do("student", http.MethodPost, "/mentorship/conversations/"+conversationID+"/block", map[string]string{})
-	if blocked.Code != http.StatusOK {
-		t.Fatalf("mentorship block status=%d body=%s", blocked.Code, blocked.Body.String())
-	}
-
-	facultyRequest := do("student", http.MethodPost, "/me/faculty-verification-requests", map[string]string{
-		"title":            "Teaching Assistant",
-		"affiliation_note": "Assigned to the campus software engineering lab.",
-	})
-	facultyRequestID := phase6ResponseID(t, facultyRequest)
-	verifiedFaculty := do("admin", http.MethodPost, "/admin/faculty-verification-requests/"+facultyRequestID+"/decision", map[string]string{
-		"decision": "approved",
-		"reason":   "Campus affiliation confirmed.",
-	})
-	if verifiedFaculty.Code != http.StatusOK {
-		t.Fatalf("faculty verification status=%d body=%s", verifiedFaculty.Code, verifiedFaculty.Body.String())
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO faculty_profiles(college_id,user_id,title,status,verified_by) VALUES($1,$2,'Campus Administrator','active',$3) ON CONFLICT DO NOTHING`, college, users["admin"], users["admin"]); err != nil {
-		t.Fatal(err)
-	}
-
 	term := do("admin", http.MethodPost, "/academic/terms", map[string]string{
 		"label":     "Phase 6 " + stamp,
 		"starts_at": time.Now().UTC().Format("2006-01-02"),
@@ -261,6 +144,17 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 		"description": "Snapshot-linked evaluation fixture.",
 	})
 	courseID := phase6ResponseID(t, course)
+	if _, err := pool.Exec(ctx, `WITH legacy AS (
+		INSERT INTO faculty_profiles(college_id,user_id,title,status) VALUES($1,$2,'Former faculty','active')
+		RETURNING college_id,user_id
+	) INSERT INTO academic_course_staff(college_id,course_id,user_id,role,assigned_by)
+		SELECT college_id,$3,user_id,'evaluator',$4 FROM legacy`, college, users["student"], courseID, users["admin"]); err != nil {
+		t.Fatal(err)
+	}
+	legacyCourseList := do("student", http.MethodGet, "/academic/courses", nil)
+	if legacyCourseList.Code != http.StatusOK || strings.Contains(legacyCourseList.Body.String(), courseID) {
+		t.Fatalf("legacy faculty profile retained course access: %d %s", legacyCourseList.Code, legacyCourseList.Body.String())
+	}
 	cohort := do("admin", http.MethodPost, "/academic/courses/"+courseID+"/cohorts", map[string]string{
 		"term_id": termID,
 		"label":   "Section " + stamp,
@@ -276,7 +170,7 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 		"due_at": time.Now().Add(24 * time.Hour).UTC(),
 	})
 	assignmentID := phase6ResponseID(t, assignment)
-	if submission := do("student", http.MethodPost, "/academic/assignments/"+assignmentID+"/submissions", map[string]string{"project_id": projectIDs[0]}); submission.Code != http.StatusNotFound {
+	if submission := do("student", http.MethodPost, "/academic/assignments/"+assignmentID+"/submissions", map[string]string{"project_id": users["student"]}); submission.Code != http.StatusNotFound {
 		t.Fatalf("non-PBL submission route status=%d body=%s", submission.Code, submission.Body.String())
 	}
 	if evaluation := do("admin", http.MethodPost, "/academic/submissions/00000000-0000-7000-8000-000000000000/evaluation", map[string]string{"outcome": "revise"}); evaluation.Code != http.StatusNotFound {
@@ -285,68 +179,64 @@ func TestPhase6MentorshipCapacityAndRevocation(t *testing.T) {
 
 	programProject := fmt.Sprintf("phase6-program-%s", stamp)
 	var programProjectID string
-	if err := pool.QueryRow(ctx, `INSERT INTO projects(college_id,slug,title,summary,project_type,visibility,lifecycle,created_by) VALUES($1,$2,'Program review project','A project submitted to an innovation program.','side_project','campus','active',$3) RETURNING id::text`, college, programProject, users["admin"]).Scan(&programProjectID); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO projects(college_id,slug,title,summary,project_type,visibility,lifecycle,created_by) VALUES($1,$2,'Program review project','A project submitted to an innovation program.','side_project','campus','active',$3) RETURNING id::text`, college, programProject, users["student"]).Scan(&programProjectID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role) VALUES($1,$2,$3,'owner')`, college, programProjectID, users["admin"]); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role) VALUES($1,$2,$3,'owner')`, college, programProjectID, users["student"]); err != nil {
 		t.Fatal(err)
 	}
 	programCall := do("admin", http.MethodPost, "/academic/calls", map[string]string{
 		"kind": "program", "title": "Campus innovation program", "description": "A scoped review and cohort fixture.", "status": "open",
 	})
 	callID := phase6ResponseID(t, programCall)
-	application := do("admin", http.MethodPost, "/academic/calls/"+callID+"/applications", map[string]string{
+	application := do("student", http.MethodPost, "/academic/calls/"+callID+"/applications", map[string]string{
 		"project_id": programProjectID,
 		"statement":  "Our campus team will build and evaluate a useful service.",
 	})
 	applicationID := phase6ResponseID(t, application)
-	assigned := do("admin", http.MethodPost, "/academic/calls/"+callID+"/reviewers", map[string]string{"user_id": users["student"]})
+	assigned := do("admin", http.MethodPost, "/academic/calls/"+callID+"/reviewers", map[string]string{"user_id": users["reviewer"]})
 	if assigned.Code != http.StatusNoContent {
 		t.Fatalf("program reviewer assignment status=%d body=%s", assigned.Code, assigned.Body.String())
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role) VALUES($1,$2,$3,'member')`, college, programProjectID, users["student"]); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role) VALUES($1,$2,$3,'member')`, college, programProjectID, users["reviewer"]); err != nil {
 		t.Fatal(err)
 	}
-	conflict := do("student", http.MethodPost, "/academic/applications/"+applicationID+"/review", map[string]string{"recommendation": "support", "notes": "Conflict fixture."})
+	conflict := do("reviewer", http.MethodPost, "/academic/applications/"+applicationID+"/review", map[string]string{"recommendation": "support", "notes": "Conflict fixture."})
 	if conflict.Code != http.StatusForbidden {
 		t.Fatalf("conflicted reviewer status=%d body=%s, want 403", conflict.Code, conflict.Body.String())
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM project_members WHERE project_id=$1 AND user_id=$2`, programProjectID, users["student"]); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM project_members WHERE project_id=$1 AND user_id=$2`, programProjectID, users["reviewer"]); err != nil {
 		t.Fatal(err)
 	}
-	review := do("student", http.MethodPost, "/academic/applications/"+applicationID+"/review", map[string]string{"recommendation": "support", "notes": "The scope and delivery plan fit the call."})
+	review := do("reviewer", http.MethodPost, "/academic/applications/"+applicationID+"/review", map[string]string{"recommendation": "support", "notes": "The scope and delivery plan fit the call."})
 	if review.Code != http.StatusNoContent {
 		t.Fatalf("program review status=%d body=%s", review.Code, review.Body.String())
 	}
-	decision := do("student", http.MethodPost, "/academic/applications/"+applicationID+"/decision", map[string]string{"decision": "accepted"})
+	decision := do("reviewer", http.MethodPost, "/academic/applications/"+applicationID+"/decision", map[string]string{"decision": "accepted"})
 	if decision.Code != http.StatusOK {
 		t.Fatalf("program acceptance status=%d body=%s", decision.Code, decision.Body.String())
 	}
-	programCohort := do("student", http.MethodPost, "/academic/calls/"+callID+"/cohorts", map[string]string{"label": "Phase 6 cohort " + stamp})
+	programCohort := do("reviewer", http.MethodPost, "/academic/calls/"+callID+"/cohorts", map[string]string{"label": "Phase 6 cohort " + stamp})
 	programCohortID := phase6ResponseID(t, programCohort)
-	milestone := do("student", http.MethodPost, "/academic/cohorts/"+programCohortID+"/milestones", map[string]string{"title": "Midpoint review", "description": "Check the prototype against its intended users."})
+	milestone := do("reviewer", http.MethodPost, "/academic/cohorts/"+programCohortID+"/milestones", map[string]string{"title": "Midpoint review", "description": "Check the prototype against its intended users."})
 	if milestone.Code != http.StatusCreated {
 		t.Fatalf("program milestone status=%d body=%s", milestone.Code, milestone.Body.String())
 	}
-	outcome := do("student", http.MethodPost, "/academic/cohorts/"+programCohortID+"/outcomes", map[string]string{"project_id": programProjectID, "summary": "The team delivered the working prototype."})
+	outcome := do("reviewer", http.MethodPost, "/academic/cohorts/"+programCohortID+"/outcomes", map[string]string{"project_id": programProjectID, "summary": "The team delivered the working prototype."})
 	if outcome.Code != http.StatusOK {
 		t.Fatalf("program outcome status=%d body=%s", outcome.Code, outcome.Body.String())
 	}
-	export := do("student", http.MethodPost, "/academic/exports", map[string]string{"type": "call", "call_id": callID, "idempotency_key": "phase6-" + stamp})
+	export := do("reviewer", http.MethodPost, "/academic/exports", map[string]string{"type": "call", "call_id": callID, "idempotency_key": "phase6-" + stamp})
 	exportID := phase6ResponseID(t, export)
-	downloaded := do("student", http.MethodGet, "/academic/exports/"+exportID, nil)
+	downloaded := do("reviewer", http.MethodGet, "/academic/exports/"+exportID, nil)
 	if downloaded.Code != http.StatusOK || !strings.Contains(downloaded.Body.String(), programProject) {
 		t.Fatalf("authorized scoped export status=%d body=%s", downloaded.Code, downloaded.Body.String())
-	}
-	revokedFaculty := do("admin", http.MethodPost, "/admin/faculty/"+users["student"]+"/status", map[string]string{"status": "revoked"})
-	if revokedFaculty.Code != http.StatusOK {
-		t.Fatalf("faculty revocation status=%d body=%s", revokedFaculty.Code, revokedFaculty.Body.String())
 	}
 	deniedFacultyAction := do("student", http.MethodPost, "/academic/calls", map[string]string{
 		"kind": "research", "title": "Revoked access test", "description": "This must be denied.", "status": "open",
 	})
 	if deniedFacultyAction.Code != http.StatusForbidden {
-		t.Fatalf("revoked faculty could create a call: status=%d body=%s", deniedFacultyAction.Code, deniedFacultyAction.Body.String())
+		t.Fatalf("student could create a staff call: status=%d body=%s", deniedFacultyAction.Code, deniedFacultyAction.Body.String())
 	}
 }
 

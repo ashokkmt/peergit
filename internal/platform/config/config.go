@@ -22,6 +22,8 @@ type Config struct {
 	DatabaseMax                  int32
 	CursorKey                    string
 	AppOrigin                    string
+	FacultyOrigin                string
+	AdminOrigin                  string
 	CookieSecure                 bool
 	SessionHashKey               string
 	MFAEncryptionKey             string
@@ -89,6 +91,8 @@ func Load() (*Config, error) {
 		DatabaseMax:                  int32(databaseMax),
 		CursorKey:                    getEnv("CURSOR_SIGNING_KEY", ""),
 		AppOrigin:                    getEnv("APP_ORIGIN", "https://localhost"),
+		FacultyOrigin:                getEnv("FACULTY_ORIGIN", "https://faculty.localhost"),
+		AdminOrigin:                  getEnv("ADMIN_ORIGIN", "https://admin.localhost"),
 		CookieSecure:                 cookieSecure,
 		SessionHashKey:               getEnv("SESSION_HASH_KEY", "local-development-only-session-hash-key"),
 		MFAEncryptionKey:             getEnv("MFA_ENCRYPTION_KEY", "local-development-only-mfa-encryption-key"),
@@ -186,6 +190,23 @@ func (c Config) Validate() error {
 	origin, err := url.Parse(c.AppOrigin)
 	if err != nil || origin.Scheme == "" || origin.Host == "" || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" || (origin.Scheme != "https" && c.AppEnv != "development" && c.AppEnv != "test") {
 		return errors.New("APP_ORIGIN must be an origin URL without path, query, or fragment")
+	}
+	for _, value := range []string{c.FacultyOrigin, c.AdminOrigin} {
+		u, parseErr := url.Parse(value)
+		if parseErr != nil || u.Scheme == "" || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && c.AppEnv != "development" && c.AppEnv != "test") {
+			return errors.New("FACULTY_ORIGIN and ADMIN_ORIGIN must be origin URLs without path, query, or fragment")
+		}
+	}
+	facultyOrigin, _ := url.Parse(c.FacultyOrigin)
+	adminOrigin, _ := url.Parse(c.AdminOrigin)
+	if (c.AppEnv == "production" || c.AppEnv == "staging") && (strings.HasSuffix(strings.ToLower(origin.Hostname()), ".localhost") || strings.HasSuffix(strings.ToLower(facultyOrigin.Hostname()), ".localhost") || strings.HasSuffix(strings.ToLower(adminOrigin.Hostname()), ".localhost")) {
+		return errors.New("production and staging portal origins must not use localhost")
+	}
+	if origin.User != nil || facultyOrigin.User != nil || adminOrigin.User != nil {
+		return errors.New("portal origins must not contain credentials")
+	}
+	if strings.EqualFold(origin.Hostname(), facultyOrigin.Hostname()) || strings.EqualFold(origin.Hostname(), adminOrigin.Hostname()) || strings.EqualFold(facultyOrigin.Hostname(), adminOrigin.Hostname()) {
+		return errors.New("student, faculty, and admin origins must use distinct hosts")
 	}
 	if (c.GitHubClientID == "") != (c.GitHubClientSecret == "") || (c.GitHubClientID == "") != (c.GitHubRedirectURL == "") {
 		return errors.New("GitHub client ID, secret, and redirect URL must be configured together")
