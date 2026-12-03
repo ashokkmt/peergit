@@ -12,12 +12,13 @@ const npm = windows ? 'npm.cmd' : 'npm';
 const npmCLI = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
 const composeFile = 'deploy/compose/local.yml';
 const testProxyPort = process.env.PEERGIT_TEST_PROXY_PORT || '8088';
+const fakeGithubPort = process.env.PEERGIT_FAKE_GITHUB_PORT || '8090';
 const studentOrigin = `http://localhost:${testProxyPort}`;
 const facultyOrigin = `http://faculty.localhost:${testProxyPort}`;
 const adminOrigin = `http://admin.localhost:${testProxyPort}`;
 const compose = ['compose', '-p', 'peergit-test-' + process.pid, '-f', composeFile, '--profile', 'pbl', '--profile', 'test'];
 const localDatabase = 'postgres://peergit:local-development-only@127.0.0.1:5432/peergit?sslmode=disable';
-const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', PEERGIT_WEB_URL: studentOrigin, PEERGIT_TEST_PROXY_PORT: testProxyPort, NEXT_PUBLIC_STUDENT_ORIGIN: studentOrigin, NEXT_PUBLIC_FACULTY_ORIGIN: facultyOrigin, NEXT_PUBLIC_ADMIN_ORIGIN: adminOrigin, DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase, VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy' };
+const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', PEERGIT_WEB_URL: studentOrigin, PEERGIT_TEST_PROXY_PORT: testProxyPort, PEERGIT_FAKE_GITHUB_PORT: fakeGithubPort, NEXT_PUBLIC_STUDENT_ORIGIN: studentOrigin, NEXT_PUBLIC_FACULTY_ORIGIN: facultyOrigin, NEXT_PUBLIC_ADMIN_ORIGIN: adminOrigin, DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase, VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy' };
 const temporary = mkdtempSync(join(tmpdir(), 'peergit-test-'));
 const webLogPath = join(temporary, 'web.log');
 const apiLogPath = join(temporary, 'api.log');
@@ -182,9 +183,9 @@ function testApplicationEnv() {
     GITHUB_REPOSITORY_CLIENT_ID: 'peergit-e2e-repository-client',
     GITHUB_REPOSITORY_CLIENT_SECRET: 'peergit-e2e-repository-secret',
     GITHUB_REPOSITORY_REDIRECT_URL: `${studentOrigin}/api/v1/github/authorization/callback`,
-    PEERGIT_GITHUB_AUTHORIZE_URL: 'http://127.0.0.1:8090/login/oauth/authorize',
-    PEERGIT_GITHUB_TOKEN_URL: 'http://127.0.0.1:8090/login/oauth/access_token',
-    PEERGIT_GITHUB_API_URL: 'http://127.0.0.1:8090',
+    PEERGIT_GITHUB_AUTHORIZE_URL: `http://127.0.0.1:${fakeGithubPort}/login/oauth/authorize`,
+    PEERGIT_GITHUB_TOKEN_URL: `http://127.0.0.1:${fakeGithubPort}/login/oauth/access_token`,
+    PEERGIT_GITHUB_API_URL: `http://127.0.0.1:${fakeGithubPort}`,
     SMTP_HOST: '127.0.0.1:1025',
     SMTP_FROM: 'PeerGit Test <noreply@localhost>',
     SMTP_TLS_MODE: 'none',

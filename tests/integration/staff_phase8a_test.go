@@ -375,7 +375,7 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	if created, err := identity.BootstrapCollegeAdmin(ctx, pool, "staff", collegeAdminEmail, staffEmailKey); err != nil || !created {
 		t.Fatalf("bootstrap college admin: created=%v, err=%v", created, err)
 	}
-	claim, err := queue.ClaimTypes(ctx, "phase8a-admin-mail-test", time.Minute, []string{identity.StaffEmailJob})
+	claim, err = queue.ClaimTypes(ctx, "phase8a-admin-mail-test", time.Minute, []string{identity.StaffEmailJob})
 	if err != nil {
 		t.Fatal(err)
 	}

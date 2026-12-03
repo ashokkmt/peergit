@@ -54,7 +54,7 @@ async function staffSetupURL(email) {
   throw new Error('Mailpit did not receive a faculty setup link');
 }
 
-async function runPhase8A(browser, baseURL, student) {
+async function setupCollegeAdmin(browser, baseURL) {
   const admin = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await admin.goto(await staffSetupURL('college-admin@fixtures.test'));
   await admin.getByLabel('New password').fill(fixtureStaffPassword);
@@ -76,7 +76,10 @@ async function runPhase8A(browser, baseURL, student) {
   await domains.getByLabel('Domain').fill('local.edu');
   await domains.getByRole('button', { name: 'Add domain' }).click();
   await admin.getByText('College domain added. Students can now verify with addresses from this domain.').waitFor();
+  return admin;
+}
 
+async function runPhase8A(browser, baseURL, student, admin) {
   const faculty = {};
   for (const [role, name] of [['coordinator', 'Browser Coordinator'], ['mentor', 'Browser Mentor']]) {
     const email = role + '@fixtures.test';
@@ -225,9 +228,11 @@ async function runPhase8A(browser, baseURL, student) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CI ? {} : { channel: 'msedge' }) });
   const baseURL = process.env.PEERGIT_WEB_URL || 'http://127.0.0.1:3000';
+  const githubProviderPort = Number(process.env.PEERGIT_FAKE_GITHUB_PORT || 8090);
+  const providerOrigin = `http://127.0.0.1:${githubProviderPort}`;
   const identities = new Map();
   const provider = createServer(async (request, response) => {
-    const url = new URL(request.url, 'http://127.0.0.1:8090');
+    const url = new URL(request.url, providerOrigin);
     if (url.pathname === '/login/oauth/authorize') {
       const redirect = new URL(url.searchParams.get('redirect_uri'));
       const code = randomBytes(20).toString('hex');
@@ -263,7 +268,7 @@ async function runPhase8A(browser, baseURL, student) {
     }
     response.writeHead(404).end();
   });
-  await new Promise((resolve, reject) => { provider.once('error', reject); provider.listen(8090, '127.0.0.1', resolve); });
+  await new Promise((resolve, reject) => { provider.once('error', reject); provider.listen(githubProviderPort, '127.0.0.1', resolve); });
   try {
     for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 700 }]) {
       const page = await browser.newPage({ viewport });
@@ -714,7 +719,7 @@ async function runPhase8A(browser, baseURL, student) {
     await accountMenu.route('**/api/v1/me/github/installations', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { items: [{ id: 'local-install-1', installation_id: '41001', account: 'test-owner', target_type: 'User', status: 'active', confirmed_at: new Date().toISOString() }] } }) }));
     let retainedProjects = [];
     await accountMenu.route('**/api/v1/me/github/retained-projects', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { items: retainedProjects } }) }));
-    await accountMenu.route('**/api/v1/me/github/installations/local-install-1/refresh', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { authorization_url: 'http://127.0.0.1:8090/repository-authorize' } }) }));
+    await accountMenu.route('**/api/v1/me/github/installations/local-install-1/refresh', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { authorization_url: `${providerOrigin}/repository-authorize` } }) }));
     await accountMenu.route('**/api/v1/me/github/installations/local-install-1/imports', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { items: [{title:'Imported fixture'}] } }) }));
     await accountMenu.route('**/api/v1/me/github/installations/local-install-1/revoke', route => {
       const deleteAfter = new Date(Date.now() + 30 * 86400000).toISOString();
@@ -728,7 +733,7 @@ async function runPhase8A(browser, baseURL, student) {
     });
     await accountMenu.route('**/api/v1/projects/import/github', async route => {
       assert.equal(route.request().postDataJSON().repository_id, 41003);
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { authorization_url: 'http://127.0.0.1:8090/repository-authorize' } }) });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { authorization_url: `${providerOrigin}/repository-authorize` } }) });
     });
     await accountMenu.goto(`${baseURL}/account/github`);
     await accountMenu.getByRole('heading', { name: 'Import a project from GitHub' }).waitFor();
@@ -736,11 +741,11 @@ async function runPhase8A(browser, baseURL, student) {
     assert.equal(await accountMenu.getByRole('button', { name: 'Connect GitHub repository App' }).count(), 0, 'connected installation should not show a duplicate connect action');
     await accountMenu.getByRole('link', { name: 'Manage repository access on GitHub' }).waitFor();
     await accountMenu.getByRole('button', { name: 'Refresh repositories' }).click();
-    await accountMenu.waitForURL('http://127.0.0.1:8090/repository-authorize');
+    await accountMenu.waitForURL(`${providerOrigin}/repository-authorize`);
     await accountMenu.goto(`${baseURL}/account/github`);
     await accountMenu.getByText('test-owner/fixture').waitFor();
     await accountMenu.getByRole('button', { name: 'Import privately' }).click();
-    await accountMenu.waitForURL('http://127.0.0.1:8090/repository-authorize');
+    await accountMenu.waitForURL(`${providerOrigin}/repository-authorize`);
     await accountMenu.goto(`${baseURL}/account/github`);
     let revokePrompt='';
     accountMenu.on('dialog', async dialog => { revokePrompt=dialog.message(); await dialog.accept(); });
@@ -956,8 +961,15 @@ async function runPhase8A(browser, baseURL, student) {
       assert.equal(route.request().method(), 'POST');
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { state: 'accepted' } }) });
     });
-    await succession.goto(`${baseURL}/account/succession`);
-    await succession.getByRole('heading', { name: 'Project succession' }).waitFor();
+    const successionErrors = [];
+    succession.on('pageerror', error => successionErrors.push(error.message));
+    const successionResponse = await succession.goto(`${baseURL}/account/succession`);
+    try {
+      await succession.getByRole('heading', { name: 'Project succession' }).waitFor({ timeout: 10000 });
+    } catch (error) {
+      const pageText = (await succession.locator('body').innerText()).replace(/\s+/g, ' ').slice(-1000);
+      throw new Error(`Succession page did not render (HTTP ${successionResponse?.status()}; URL: ${succession.url()}; page errors: ${successionErrors.join(' | ')}; page: ${pageText}). ${error.message}`);
+    }
     await succession.getByText('Please keep this project moving.').waitFor();
     assert(successionListRequested, 'handover request fixture was not used');
     await succession.getByRole('button', { name: 'Accept' }).click();
@@ -1148,6 +1160,7 @@ async function runPhase8A(browser, baseURL, student) {
     await live.locator('input[type="checkbox"]').nth(1).check();
     await live.getByRole('button', { name: 'Save profile' }).click();
     await live.getByText('Your profile and consent choices are saved.').waitFor();
+    const admin = await setupCollegeAdmin(browser, baseURL);
     await live.getByRole('textbox', { name: 'Campus email', exact: true }).fill(liveCampusEmail);
     await live.getByRole('button', { name: 'Send verification email' }).click();
     await live.getByRole('status').getByText('A message was sent to st***@local.edu').waitFor();
@@ -1174,7 +1187,7 @@ async function runPhase8A(browser, baseURL, student) {
     await live.getByText('Campus email verified.').waitFor();
     await live.goto(`${baseURL}/onboarding`);
     await live.getByRole('heading', { name: 'Campus verified' }).waitFor();
-    await runPhase8A(browser, baseURL, live);
+    await runPhase8A(browser, baseURL, live, admin);
     await live.close();
     console.log('Fake GitHub OAuth, worker, Mailpit, link confirmation, and session refresh passed');
   } finally {
