@@ -131,7 +131,7 @@ function startWeb() {
 
   const log = createWriteStream(webLogPath);
   const nextCLI = join(root, 'apps', 'web', 'node_modules', 'next', 'dist', 'bin', 'next');
-  webProcess = spawn(process.execPath, [nextCLI, 'start', '--hostname', '127.0.0.1', '--port', '3000'], {
+  webProcess = spawn(process.execPath, [nextCLI, 'start', '--hostname', '0.0.0.0', '--port', '3000'], {
     cwd: join(root, 'apps', 'web'),
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -172,7 +172,7 @@ function testApplicationEnv() {
     FACULTY_ORIGIN: facultyOrigin,
     ADMIN_ORIGIN: adminOrigin,
     COOKIE_SECURE: 'false',
-    HTTP_ADDR: '127.0.0.1:8080',
+    HTTP_ADDR: '0.0.0.0:8080',
     SESSION_HASH_KEY: 'test-only-session-hash-key-with-sufficient-entropy',
     MFA_ENCRYPTION_KEY: 'test-only-mfa-key-with-sufficient-entropy-12345',
     CAMPUS_VERIFICATION_HASH_KEY: 'test-only-campus-hash-key-with-sufficient-entropy',
