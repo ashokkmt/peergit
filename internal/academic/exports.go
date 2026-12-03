@@ -37,7 +37,7 @@ func (h *Handler) exportPBLAudit(w http.ResponseWriter, r *http.Request) {
 	var confirmedTeam string
 	err = tx.QueryRow(ctx, `SELECT t.id::text FROM pbl_teams t WHERE t.id=$1 AND t.college_id=$2 AND t.confirmed_at IS NOT NULL AND
 		($4 OR EXISTS(SELECT 1 FROM pbl_active_faculty f WHERE f.team_id=t.id AND f.user_id=$3))`,
-		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAEnabled && s.MFAFresh).Scan(&confirmedTeam)
+		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAFresh).Scan(&confirmedTeam)
 	if err != nil {
 		h.pblFailure(w, r, err)
 		return

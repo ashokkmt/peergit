@@ -21,13 +21,62 @@ func main() {
 }
 
 func run(args []string) error {
-	if len(args) == 0 || args[0] != "bootstrap" {
-		return errors.New("usage: admin bootstrap --college <college-slug> --email <college-admin-email>")
+	if len(args) == 0 {
+		return usage()
 	}
-	flags := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
-	college := flags.String("college", "", "college slug (seeded by the platform operator)")
-	email := flags.String("email", "", "designated college administrator email")
+	switch args[0] {
+	case "college":
+		return createCollege(args[1:])
+	case "bootstrap":
+		return bootstrap(args[1:])
+	default:
+		return usage()
+	}
+}
+
+func usage() error {
+	return errors.New("usage: admin college create --slug <college-slug> --name <college-name> | admin bootstrap --college <college-slug> --email <college-admin-email>")
+}
+
+func createCollege(args []string) error {
+	if len(args) == 0 || args[0] != "create" {
+		return usage()
+	}
+	flags := flag.NewFlagSet("college create", flag.ContinueOnError)
+	slug := flags.String("slug", "", "college slug")
+	name := flags.String("name", "", "college name")
 	if err := flags.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *slug == "" || *name == "" || flags.NArg() != 0 {
+		return usage()
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	pool, err := database.Open(ctx, cfg.DatabaseURL, cfg.DatabaseMax)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := identity.CreateCollege(ctx, pool, *slug, *name); err != nil {
+		return err
+	}
+	fmt.Printf("College %s created and active. Add its authorized email domains from the college admin console after setup.\n", *slug)
+	return nil
+}
+
+func bootstrap(args []string) error {
+	flags := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
+	college := flags.String("college", "", "college slug")
+	email := flags.String("email", "", "designated college administrator email")
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *college == "" || *email == "" || flags.NArg() != 0 {

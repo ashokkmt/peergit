@@ -110,7 +110,7 @@ func (h *Handler) setFacultyPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 // StaffEmailHandler sends encrypted, queued links through the worker's configured provider.
-func StaffEmailHandler(pool *pgxpool.Pool, key, origin string, send func(context.Context, string, string, string, string, string) error) jobs.Handler {
+func StaffEmailHandler(pool *pgxpool.Pool, key, facultyOrigin, adminOrigin string, send func(context.Context, string, string, string, string, string) error) jobs.Handler {
 	deliver := func(ctx context.Context, claim jobs.Claim) error {
 		var payload struct {
 			LinkID string `json:"link_id"`
@@ -148,8 +148,10 @@ func StaffEmailHandler(pool *pgxpool.Pool, key, origin string, send func(context
 			subject = "Reset your PeerGit " + role + " password"
 		}
 		passwordPath := "/faculty/password"
+		origin := facultyOrigin
 		if accountType == "campus" {
 			passwordPath = "/admin/password"
+			origin = adminOrigin
 		}
 		link := strings.TrimRight(origin, "/") + passwordPath + "#" + string(token)
 		body := "Your PeerGit " + role + " sign-in address is " + email + ". Open this one-time link to choose your password. Then sign in at " + strings.TrimRight(origin, "/") + path + "."

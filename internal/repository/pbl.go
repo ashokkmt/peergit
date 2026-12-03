@@ -59,7 +59,7 @@ func (h *Handler) pblRepository(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN pbl_active_team_members m ON m.team_id=t.id AND m.user_id=$3
 		WHERE t.id=$1 AND t.college_id=$2 AND (m.user_id IS NOT NULL
 			OR EXISTS(SELECT 1 FROM pbl_active_faculty f WHERE f.team_id=t.id AND f.user_id=$3) OR $4)`,
-		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAEnabled && s.MFAFresh).Scan(&p, &state, &mode, &isMember, &leader, &campusVisible)
+		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAFresh).Scan(&p, &state, &mode, &isMember, &leader, &campusVisible)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.fail(w, r, 404, "pbl_team_unavailable", "this team is unavailable", nil)
 		return

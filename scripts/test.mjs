@@ -11,9 +11,13 @@ const windows = process.platform === 'win32';
 const npm = windows ? 'npm.cmd' : 'npm';
 const npmCLI = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
 const composeFile = 'deploy/compose/local.yml';
-const compose = ['compose', '-p', 'peergit-test-' + process.pid, '-f', composeFile, '--profile', 'pbl'];
+const testProxyPort = process.env.PEERGIT_TEST_PROXY_PORT || '8088';
+const studentOrigin = `http://localhost:${testProxyPort}`;
+const facultyOrigin = `http://faculty.localhost:${testProxyPort}`;
+const adminOrigin = `http://admin.localhost:${testProxyPort}`;
+const compose = ['compose', '-p', 'peergit-test-' + process.pid, '-f', composeFile, '--profile', 'pbl', '--profile', 'test'];
 const localDatabase = 'postgres://peergit:local-development-only@127.0.0.1:5432/peergit?sslmode=disable';
-const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase, VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy' };
+const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', PEERGIT_WEB_URL: studentOrigin, PEERGIT_TEST_PROXY_PORT: testProxyPort, NEXT_PUBLIC_STUDENT_ORIGIN: studentOrigin, NEXT_PUBLIC_FACULTY_ORIGIN: facultyOrigin, NEXT_PUBLIC_ADMIN_ORIGIN: adminOrigin, DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase, VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy' };
 const temporary = mkdtempSync(join(tmpdir(), 'peergit-test-'));
 const webLogPath = join(temporary, 'web.log');
 const apiLogPath = join(temporary, 'api.log');
@@ -163,7 +167,9 @@ function testApplicationEnv() {
   return {
     ...env,
     APP_ENV: 'test',
-    APP_ORIGIN: 'http://127.0.0.1:3000',
+    APP_ORIGIN: studentOrigin,
+    FACULTY_ORIGIN: facultyOrigin,
+    ADMIN_ORIGIN: adminOrigin,
     COOKIE_SECURE: 'false',
     HTTP_ADDR: '127.0.0.1:8080',
     SESSION_HASH_KEY: 'test-only-session-hash-key-with-sufficient-entropy',
@@ -172,10 +178,10 @@ function testApplicationEnv() {
     VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy',
     GITHUB_CLIENT_ID: 'peergit-e2e-client',
     GITHUB_CLIENT_SECRET: 'peergit-e2e-secret',
-    GITHUB_REDIRECT_URL: 'http://127.0.0.1:3000/api/v1/auth/github/callback',
+    GITHUB_REDIRECT_URL: `${studentOrigin}/api/v1/auth/github/callback`,
     GITHUB_REPOSITORY_CLIENT_ID: 'peergit-e2e-repository-client',
     GITHUB_REPOSITORY_CLIENT_SECRET: 'peergit-e2e-repository-secret',
-    GITHUB_REPOSITORY_REDIRECT_URL: 'http://127.0.0.1:3000/api/v1/github/authorization/callback',
+    GITHUB_REPOSITORY_REDIRECT_URL: `${studentOrigin}/api/v1/github/authorization/callback`,
     PEERGIT_GITHUB_AUTHORIZE_URL: 'http://127.0.0.1:8090/login/oauth/authorize',
     PEERGIT_GITHUB_TOKEN_URL: 'http://127.0.0.1:8090/login/oauth/access_token',
     PEERGIT_GITHUB_API_URL: 'http://127.0.0.1:8090',
@@ -232,7 +238,7 @@ function assertTestPortFree(url) {
 
 async function startTestAPIAndWorker() {
   assertTestPortFree('http://127.0.0.1:8080/healthz');
-  await run('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'peergit', '-d', 'peergit', '-c', "INSERT INTO colleges(slug,name) VALUES('local-campus','Local Test Campus') ON CONFLICT(slug) DO NOTHING; INSERT INTO college_domains(college_id,domain,verified_at) SELECT id,'local.edu',now() FROM colleges WHERE slug='local-campus' ON CONFLICT(college_id,domain) DO UPDATE SET verified_at=COALESCE(college_domains.verified_at,EXCLUDED.verified_at);"]);
+  await run('go', ['run', './cmd/admin', 'college', 'create', '--slug', 'local-campus', '--name', 'Local Test Campus']);
   await run('go', ['run', './cmd/admin', 'bootstrap', '--college', 'local-campus', '--email', 'college-admin@fixtures.test']);
   await run('go', ['build', '-o', apiBinary, './cmd/api']);
   await run('go', ['build', '-o', workerBinary, './cmd/worker']);
@@ -258,8 +264,9 @@ try {
   await staticcheckPath();
   const existing = capture('docker', ['volume', 'ls', '--filter', 'label=com.docker.compose.project=peergit-test-' + process.pid, '--format', '{{.Name}}']);
   if (existing || capture('docker', [...compose, 'ps', '--all', '--quiet'])) throw new Error('The disposable test project name is already in use.');
+  assertTestPortFree(`http://127.0.0.1:${testProxyPort}`);
   composeStarted = true;
-  await run('docker', [...compose, 'up', '-d', '--wait', 'postgres', 'objects', 'mailpit', 'forgejo']);
+  await run('docker', [...compose, 'up', '-d', '--wait', 'postgres', 'objects', 'mailpit', 'forgejo', 'caddy-test']);
   const forge = [...compose, 'exec', '-T', 'forgejo', 'forgejo', 'admin', 'user'];
   env.TEST_PBL_FORGE_URL = 'http://127.0.0.1:' + (env.PEERGIT_FORGEJO_PORT || '3031');
   env.TEST_PBL_FORGE_OWNER = 'phase6afixture';

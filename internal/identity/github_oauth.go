@@ -188,7 +188,7 @@ func (h *Handler) githubCallback(w http.ResponseWriter, r *http.Request) {
 		h.err.Handle(w, r, err)
 		return
 	}
-	_, err = h.pool.Exec(r.Context(), `INSERT INTO sessions(user_id,college_id,token_hash,csrf_hash,expires_at) VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5)`, userID, collegeID, keyedHash([]byte(h.cfg.SessionHashKey), []byte(session)), keyedHash([]byte(h.cfg.SessionHashKey), []byte(csrf)), expires)
+	_, err = h.pool.Exec(r.Context(), `INSERT INTO sessions(user_id,college_id,portal,token_hash,csrf_hash,expires_at) VALUES($1,NULLIF($2,'')::uuid,'student',$3,$4,$5)`, userID, collegeID, keyedHash([]byte(h.cfg.SessionHashKey), []byte(session)), keyedHash([]byte(h.cfg.SessionHashKey), []byte(csrf)), expires)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return

@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { StaffGate, StaffNotice, StaffSignOut, staffButton, staffField, staffRequest, staffSecondary } from "./access";
 
-type Department = { id: string; name: string };
+type Department = { id: string; name: string; slug?: string };
 type Campus = { id: string; name: string; departments: Department[] };
 type Faculty = {
   id: string;
@@ -90,6 +90,18 @@ function FacultyConsole({ csrf }: { csrf: string }) {
     }, "College domain added. Students can now verify with addresses from this domain.");
   }
 
+  function addDepartment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
+    void save(async () => {
+      await staffRequest("/admin/departments", "POST", values, csrf);
+      const data = await staffRequest<{ items: Campus[] }>("/admin/faculty/catalog");
+      if (!data) throw new Error("Department was created, but faculty choices could not be refreshed.");
+      setCampuses(data.items);
+    }, "Department created. Faculty options are refreshed.");
+  }
+
   return <main className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-8 sm:px-8">
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-5">
       <div><h1 className="m-0 font-display text-3xl font-semibold">Faculty administration</h1>
@@ -118,6 +130,16 @@ function FacultyConsole({ csrf }: { csrf: string }) {
         <form className="flex flex-wrap items-end gap-3" onSubmit={addDomain}>
           <label className="grid min-w-56 gap-1 text-sm font-medium">Domain<input className={staffField} name="domain" type="text" placeholder="college.edu" maxLength={253} required /></label>
           <button className={staffButton} disabled={busy}>Add domain</button>
+        </form>
+      </section>
+      <section className="grid gap-4 rounded-xl border border-hairline bg-surface p-5" aria-labelledby="departments-title">
+        <div><h2 id="departments-title" className="m-0 font-display text-xl font-semibold">Departments</h2>
+          <p className="mb-0 mt-1 text-sm text-muted">Add a department for faculty accounts at {campus.name}.</p></div>
+        <ul className="m-0 flex flex-wrap gap-2 list-none p-0">{campus.departments.map((item) => <li key={item.id} className="rounded-full border border-hairline bg-raised px-3 py-1 text-sm">{item.name}</li>)}</ul>
+        <form className="flex flex-wrap items-end gap-3" onSubmit={addDepartment}>
+          <label className="grid min-w-56 gap-1 text-sm font-medium">Department name<input className={staffField} name="name" minLength={2} maxLength={160} required /></label>
+          <label className="grid min-w-48 gap-1 text-sm font-medium">Slug<input className={staffField} name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={160} required /></label>
+          <button className={staffButton} disabled={busy}>Add department</button>
         </form>
       </section>
       {domains?.length ? <div className="grid items-start gap-6 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)]">

@@ -84,8 +84,8 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request, admin, moderat
 		h.fail(w, r, http.StatusForbidden, "governance_scope_required", "this governance action is outside your campus role", nil)
 		return s, false
 	}
-	if (admin || moderator) && (!s.MFAEnabled || !s.MFAFresh) {
-		h.fail(w, r, http.StatusForbidden, "fresh_mfa_required", "verify MFA within the last ten minutes before this governance action", nil)
+	if admin && !s.MFAFresh || moderator && (!s.MFAEnabled || !s.MFAFresh) {
+		h.fail(w, r, http.StatusForbidden, "fresh_mfa_required", "verify your administrator sign-in or moderator authenticator before this governance action", nil)
 		return s, false
 	}
 	return s, true

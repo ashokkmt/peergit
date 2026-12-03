@@ -210,6 +210,7 @@ func TestPhase5BOutboxMaterializationIsDurableAndIdempotent(t *testing.T) {
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
+		req.Header.Set("X-PeerGit-Portal", "peergit.test")
 		if lastEventID != "" {
 			req.Header.Set("Last-Event-ID", lastEventID)
 		}

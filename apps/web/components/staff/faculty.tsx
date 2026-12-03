@@ -14,6 +14,7 @@ export function FacultyWorkspace({ screen }: { screen: Screen }) {
           <a className="text-link hover:underline" href="/faculty">Faculty workspace</a>
           <a className="text-link hover:underline" href="/faculty/programs">Programs and reviews</a>
           <a className="text-link hover:underline" href="/faculty/reviews">Assigned PBL teams</a>
+          <a className="text-link hover:underline" href="/faculty/settings">Security settings</a>
           {user.pbl_coordinator && <a className="text-link hover:underline" href="/faculty/pbl">PBL coordination</a>}
         </nav>
         <StaffSignOut csrf={csrf} kind="faculty" />

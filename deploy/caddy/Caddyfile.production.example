@@ -1,0 +1,32 @@
+{$PEERGIT_STUDENT_HOST} {
+	@api path /api/* /healthz /readyz /metrics
+	reverse_proxy @api peergit-api:8080 {
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+	reverse_proxy peergit-web:3000 {
+		header_up Host {http.request.hostport}
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+}
+
+{$PEERGIT_FACULTY_HOST} {
+	@api path /api/* /healthz /readyz /metrics
+	reverse_proxy @api peergit-api:8080 {
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+	reverse_proxy peergit-web:3000 {
+		header_up Host {http.request.hostport}
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+}
+
+{$PEERGIT_ADMIN_HOST} {
+	@api path /api/* /healthz /readyz /metrics
+	reverse_proxy @api peergit-api:8080 {
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+	reverse_proxy peergit-web:3000 {
+		header_up Host {http.request.hostport}
+		header_up X-PeerGit-Portal {http.request.hostport}
+	}
+}

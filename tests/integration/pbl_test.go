@@ -314,6 +314,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		req.Header.Set("X-PeerGit-Portal", "pbl.test")
 		req.AddCookie(&http.Cookie{Name: "peergit_session", Value: "leader"})
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -372,6 +373,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 	do("leader", "POST", base+"/work", map[string]any{"action": "merge", "number": number, "sha": head}, 200)
 	do("coordinator", "GET", base+"/work?kind=pulls&number=2", nil, 200)
 	download := httptest.NewRequest("GET", svr.URL+"/api/v1"+base+"/checkpoints/1/download", nil)
+	download.Header.Set("X-PeerGit-Portal", "pbl.test")
 	download.AddCookie(&http.Cookie{Name: "peergit_session", Value: "coordinator"})
 	archive := httptest.NewRecorder()
 	router.ServeHTTP(archive, download)

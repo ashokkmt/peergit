@@ -75,7 +75,7 @@ func (h *Handler) admin(w http.ResponseWriter, r *http.Request) (identity.Sessio
 	if !ok {
 		return s, false
 	}
-	if !s.CampusAdmin || !s.MFAEnabled || !s.MFAFresh {
+	if !s.CampusAdmin || !s.MFAFresh {
 		h.fail(w, r, http.StatusForbidden, "campus_admin_required", "a recently verified campus administrator session is required", nil)
 		return s, false
 	}
@@ -87,7 +87,7 @@ func (h *Handler) faculty(w http.ResponseWriter, r *http.Request) (identity.Sess
 	if !ok {
 		return s, false
 	}
-	if !s.Faculty && !(s.CampusAdmin && s.MFAEnabled && s.MFAFresh) {
+	if !s.Faculty && !(s.CampusAdmin && s.MFAFresh) {
 		h.fail(w, r, http.StatusForbidden, "verified_faculty_required", "verified faculty access is required", nil)
 		return s, false
 	}

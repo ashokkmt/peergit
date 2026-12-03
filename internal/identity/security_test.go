@@ -101,3 +101,45 @@ func TestRateLimitAddressIgnoresEphemeralPort(t *testing.T) {
 		t.Fatalf("remote host for unqualified address = %q", got)
 	}
 }
+
+func TestPortalUsesTrustedHostAndConfiguredOrigins(t *testing.T) {
+	h := &Handler{cfg: Config{
+		AppOrigin:     "https://students.example.test",
+		FacultyOrigin: "https://faculty.example.test",
+		AdminOrigin:   "https://admin.example.test",
+	}}
+	for _, test := range []struct {
+		name, host, forwarded, want string
+	}{
+		{name: "student host", host: "students.example.test", want: "student"},
+		{name: "faculty host", host: "internal:8080", forwarded: "faculty.example.test", want: "faculty"},
+		{name: "admin host", host: "admin.example.test", want: "admin"},
+		{name: "unknown host", host: "unknown.example.test"},
+		{name: "unknown forwarded host", host: "students.example.test", forwarded: "unknown.example.test"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "https://internal/", nil)
+			req.Host = test.host
+			if test.forwarded != "" {
+				req.Header.Set("X-PeerGit-Portal", test.forwarded)
+			}
+			if got := h.portal(req); got != test.want {
+				t.Fatalf("portal = %q; want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestSecureSessionCookieIsHostOnlyAndProtected(t *testing.T) {
+	h := &Handler{cfg: Config{CookieSecure: true}}
+	response := httptest.NewRecorder()
+	h.setCookie(response, "session-token", time.Now().Add(time.Hour))
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("session cookies = %d; want one", len(cookies))
+	}
+	cookie := cookies[0]
+	if cookie.Name != "__Host-peergit_session" || cookie.Domain != "" || cookie.Path != "/" || !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("session cookie protections are incomplete: %#v", cookie)
+	}
+}

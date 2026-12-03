@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -92,9 +93,19 @@ func TestPhase8ACollegeAdminBootstrapQueuesSetup(t *testing.T) {
 	if err := migrations.Apply(ctx, pool, migrations.Files); err != nil {
 		t.Fatal(err)
 	}
+	if err := identity.CreateCollege(ctx, pool, "admin-seed", "Admin Seed College"); err != nil {
+		t.Fatalf("create college: %v", err)
+	}
 	var college string
-	if err := pool.QueryRow(ctx, `INSERT INTO colleges(slug,name) VALUES('admin-seed','Admin Seed College') RETURNING id::text`).Scan(&college); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM colleges WHERE slug='admin-seed' AND status='active'`).Scan(&college); err != nil {
 		t.Fatal(err)
+	}
+	var domains int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM college_domains WHERE college_id=$1`, college).Scan(&domains); err != nil || domains != 0 {
+		t.Fatalf("college creation must not add domains: count=%d err=%v", domains, err)
+	}
+	if err := identity.CreateCollege(ctx, pool, "admin-seed", "Duplicate College"); err == nil {
+		t.Fatal("duplicate college slug was accepted")
 	}
 	const email, key = "college-admin@fixture.test", "phase8a fixture staff email encryption key"
 	created, err := identity.BootstrapCollegeAdmin(ctx, pool, "admin-seed", email, key)
@@ -141,7 +152,9 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	const password = "a synthetic fixture passphrase"
 	const replacement = "a second synthetic fixture passphrase"
 	const sessionKey = "phase8a fixture session signing key"
-	const origin = "http://staff.test"
+	const origin = "http://student.test"
+	const facultyOrigin = "http://faculty.test"
+	const adminOrigin = "http://admin.test"
 	readPassword := func() (string, error) { return password, nil }
 	type bootstrapResult struct {
 		created bool
@@ -167,7 +180,7 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	errs := errormanager.NewManager(logger)
-	auth := identity.NewHandler(pool, identity.Config{AppOrigin: origin, SessionHashKey: sessionKey, StaffEmailKey: staffEmailKey,
+	auth := identity.NewHandler(pool, identity.Config{AppOrigin: origin, FacultyOrigin: facultyOrigin, AdminOrigin: adminOrigin, SessionHashKey: sessionKey, StaffEmailKey: staffEmailKey,
 		MFAEncryptionKey: "phase8a fixture authenticator encryption key"}, logger, errs)
 	router := httpserver.NewRouter(health.NewHandler(errs, pool), logger, errs, auth.Register, academic.NewHandler(pool, auth, errs).Register)
 
@@ -179,12 +192,19 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(method, origin+"/api/v1"+route, bytes.NewReader(data))
+		requestOrigin := origin
+		if actor == "admin" || strings.Contains(route, "/auth/admin/") {
+			requestOrigin = adminOrigin
+		}
+		if actor == "faculty" || strings.Contains(route, "/auth/faculty/") {
+			requestOrigin = facultyOrigin
+		}
+		req := httptest.NewRequest(method, requestOrigin+"/api/v1"+route, bytes.NewReader(data))
 		if cookies[actor] != nil {
 			req.AddCookie(cookies[actor])
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", origin)
+		req.Header.Set("Origin", requestOrigin)
 		req.Header.Set("X-CSRF-Token", csrf[actor])
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, req)
@@ -207,11 +227,44 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 		data := do(actor, "POST", "/auth/mfa/enroll", map[string]string{}, 200)
 		do(actor, "POST", "/auth/mfa/confirm", map[string]string{"code": phase8AuthenticatorCode(t, data["secret"].(string))}, 200)
 	}
-	do("admin", "POST", "/auth/admin/login", map[string]string{"email": operator, "password": password}, 204)
+	challenge := do("admin", "POST", "/auth/admin/login", map[string]string{"email": operator, "password": password}, 202)
+	queue := jobs.Queue{Pool: pool}
+	claim, err := queue.ClaimTypes(ctx, "phase8a-admin-otp-test", time.Minute, []string{identity.AdminLoginOTPJob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loginCode string
+	mailer := identity.AdminLoginOTPHandler(pool, staffEmailKey, func(_ context.Context, _, _, _, message, _ string) error {
+		fields := strings.Fields(message)
+		if len(fields) > 6 {
+			loginCode = strings.TrimSuffix(fields[6], ".")
+		}
+		return nil
+	})
+	if _, err = mailer(ctx, claim); err != nil || len(loginCode) != 6 {
+		t.Fatalf("deliver admin OTP: code=%q err=%v", loginCode, err)
+	}
+	do("admin", "POST", "/auth/admin/login/verify", map[string]string{"challenge_id": challenge["challenge_id"].(string), "code": loginCode}, 204)
+	if err = queue.Complete(ctx, claim, ""); err != nil {
+		t.Fatal(err)
+	}
 	readSession("admin")
-	do("admin", "GET", "/admin/faculty/catalog", nil, 403)
+	do("admin", "GET", "/admin/faculty/catalog", nil, 200)
 	enrollMFA("admin")
 	do("admin", "GET", "/admin/faculty/catalog", nil, 200)
+	department := do("admin", "POST", "/admin/departments", map[string]string{"college_id": college, "name": "Computer Science", "slug": "computer-science"}, 201)["id"].(string)
+	if len(do("admin", "GET", "/admin/departments?college_id="+college, nil, 200)["items"].([]any)) != 1 {
+		t.Fatal("department catalog did not return the created department")
+	}
+	do("admin", "POST", "/admin/departments", map[string]string{"college_id": college, "name": "Duplicate", "slug": "computer-science"}, 409)
+	var otherCollege string
+	if err := pool.QueryRow(ctx, `INSERT INTO colleges(slug,name) VALUES('staff-other','Other Staff Campus') RETURNING id::text`).Scan(&otherCollege); err != nil {
+		t.Fatal(err)
+	}
+	do("admin", "POST", "/admin/domains", map[string]string{"college_id": otherCollege, "domain": "other-staff.test"}, 201)
+	otherDepartment := do("admin", "POST", "/admin/departments", map[string]string{"college_id": otherCollege, "name": "Other Department", "slug": "other-department"}, 201)["id"].(string)
+	do("admin", "POST", "/admin/faculty", map[string]string{"college_id": college, "department_id": otherDepartment,
+		"email": "foreign-department@staff.test", "display_name": "Foreign Department", "title": "Lecturer"}, 400)
 	do("admin", "POST", "/admin/faculty", map[string]string{"college_id": college, "email": "blocked@off-campus.test",
 		"display_name": "Blocked Faculty", "title": "Lecturer"}, 400)
 	do("admin", "POST", "/admin/domains", map[string]string{"college_id": college, "domain": "staff.test"}, 201)
@@ -220,11 +273,10 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 
 	const facultyEmail = "coordinator@off-campus.test"
 	faculty := do("admin", "POST", "/admin/faculty", map[string]string{"college_id": college, "email": facultyEmail,
-		"display_name": "Faculty Coordinator", "title": "Lecturer"}, 201)["id"].(string)
+		"display_name": "Faculty Coordinator", "title": "Lecturer", "department_id": department}, 201)["id"].(string)
 	actionPath := "/admin/faculty/" + faculty + "/actions"
 	do("admin", "POST", actionPath, map[string]string{"action": "grant_coordinator"}, 204)
 	do("faculty", "POST", "/auth/faculty/login", map[string]string{"email": facultyEmail, "password": password}, 401)
-	queue := jobs.Queue{Pool: pool}
 	deliver := func(fail bool) string {
 		t.Helper()
 		claim, err := queue.ClaimTypes(ctx, "phase8a-test", time.Minute, []string{identity.StaffEmailJob})
@@ -232,9 +284,9 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		var token string
-		send := identity.StaffEmailHandler(pool, staffEmailKey, origin, func(_ context.Context, _, to, _, _, link string) error {
+		send := identity.StaffEmailHandler(pool, staffEmailKey, facultyOrigin, adminOrigin, func(_ context.Context, _, to, _, _, link string) error {
 			parsed, err := url.Parse(link)
-			if err != nil || parsed.Path != "/faculty/password" || parsed.Fragment == "" || to != facultyEmail {
+			if err != nil || parsed.Host != "faculty.test" || parsed.Path != "/faculty/password" || parsed.Fragment == "" || to != facultyEmail {
 				t.Fatalf("invalid faculty mail delivery")
 			}
 			token = parsed.Fragment
@@ -269,6 +321,13 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	do("guest", "POST", "/auth/faculty/password", map[string]string{"token": link, "password": password}, 400)
 	do("faculty", "POST", "/auth/faculty/login", map[string]string{"email": facultyEmail, "password": password}, 204)
 	readSession("faculty")
+	do("faculty", "GET", "/me", nil, 403)
+	do("faculty", "PATCH", "/me/profile", map[string]string{"display_name": "Should not change"}, 403)
+	if data := do("faculty", "GET", "/faculty/me", nil, 200); data["title"] != "Lecturer" {
+		t.Fatalf("faculty profile was not available: %+v", data)
+	}
+	do("faculty", "GET", "/admin/departments", nil, 403)
+	do("admin", "GET", "/faculty/me", nil, 403)
 	do("faculty", "GET", "/academic/pbl/setup", nil, 403)
 	for _, purpose := range []string{"terms", "privacy"} {
 		do("faculty", "PUT", "/me/consent", map[string]any{"purpose": purpose, "policy_version": "draft-1", "granted": true}, 200)
@@ -291,12 +350,48 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	do("guest", "POST", "/auth/faculty/password", map[string]string{"token": reset, "password": replacement}, 204)
 	do("guest", "POST", "/auth/faculty/password", map[string]string{"token": reset, "password": replacement}, 400)
 	do("faculty", "POST", "/auth/faculty/login", map[string]string{"email": facultyEmail, "password": replacement}, 204)
+	const studentToken = "phase8b-student-session"
+	var studentID string
+	if err := pool.QueryRow(ctx, `INSERT INTO users(email,email_normalized,display_name,handle,account_type,email_verified_at)
+		VALUES('student@phase8b.test','student@phase8b.test','Student Example','phase8b_student','external',now()) RETURNING id::text`).Scan(&studentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO sessions(user_id,portal,token_hash,csrf_hash,expires_at)
+		VALUES($1,'student',$2,$3,now()+interval '1 hour')`, studentID, sessionHash([]byte(sessionKey), studentToken), sessionCSRFHash([]byte(sessionKey), studentToken)); err != nil {
+		t.Fatal(err)
+	}
+	cookies["student"] = &http.Cookie{Name: "peergit_session", Value: studentToken}
+	do("student", "GET", "/me", nil, 200)
+	do("student", "GET", "/faculty/me", nil, 403)
+	do("student", "GET", "/admin/departments", nil, 403)
 	do("admin", "POST", actionPath, map[string]string{"action": "suspend"}, 204)
 	if data := readSession("faculty"); data["authenticated"] != false {
 		t.Fatal("suspension did not invalidate faculty sessions")
 	}
 	do("admin", "POST", actionPath, map[string]string{"action": "reactivate"}, 204)
 	do("faculty", "POST", "/auth/faculty/login", map[string]string{"email": facultyEmail, "password": replacement}, 204)
+
+	const collegeAdminEmail = "college-admin@staff.test"
+	if created, err := identity.BootstrapCollegeAdmin(ctx, pool, "staff", collegeAdminEmail, staffEmailKey); err != nil || !created {
+		t.Fatalf("bootstrap college admin: created=%v, err=%v", created, err)
+	}
+	claim, err := queue.ClaimTypes(ctx, "phase8a-admin-mail-test", time.Minute, []string{identity.StaffEmailJob})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminMail := identity.StaffEmailHandler(pool, staffEmailKey, facultyOrigin, adminOrigin, func(_ context.Context, _, to, _, _, link string) error {
+		parsed, err := url.Parse(link)
+		if err != nil || parsed.Host != "admin.test" || parsed.Path != "/admin/password" || parsed.Fragment == "" || to != collegeAdminEmail {
+			t.Fatalf("invalid administrator setup delivery: %q", link)
+		}
+		return nil
+	})
+	if _, err = adminMail(ctx, claim); err == nil {
+		err = queue.Complete(ctx, claim, "")
+	}
+	if err != nil {
+		t.Fatalf("deliver administrator setup email: %v", err)
+	}
 }
 
 func phase8AuthenticatorCode(t *testing.T, secret string) string {

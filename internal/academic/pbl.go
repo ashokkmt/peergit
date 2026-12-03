@@ -114,7 +114,7 @@ func (h *Handler) pblWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	coordinator := canCoordinatePBL(s)
-	auditAccess := s.CampusAdmin && s.MFAEnabled && s.MFAFresh
+	auditAccess := s.CampusAdmin && s.MFAFresh
 	var offerings, teams json.RawMessage
 	err := h.pool.QueryRow(r.Context(), `
 		WITH visible_offerings AS (

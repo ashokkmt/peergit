@@ -5,6 +5,10 @@ ALTER TABLE users ADD CONSTRAINT users_account_type_check
 ALTER TABLE users ADD CONSTRAINT users_account_campus_check
     CHECK ((account_type IN ('campus','faculty')) = (college_id IS NOT NULL));
 
+ALTER TABLE sessions ADD COLUMN portal text NOT NULL DEFAULT 'student'
+    CHECK (portal IN ('student','faculty','admin'));
+DELETE FROM sessions;
+
 CREATE TABLE staff_credentials (
     user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     platform_admin boolean NOT NULL DEFAULT false,
@@ -32,6 +36,21 @@ CREATE TABLE staff_password_links (
 );
 CREATE UNIQUE INDEX staff_one_open_link_idx ON staff_password_links(user_id) WHERE closed_at IS NULL;
 CREATE INDEX staff_password_links_history_idx ON staff_password_links(user_id, created_at DESC);
+
+CREATE TABLE admin_login_challenges (
+    id uuid PRIMARY KEY DEFAULT uuidv7(),
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash bytea NOT NULL CHECK (octet_length(code_hash)=32),
+    encrypted_code bytea,
+    attempts smallint NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 8),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    sent_at timestamptz,
+    used_at timestamptz,
+    job_id uuid REFERENCES jobs(id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX admin_one_open_login_challenge_idx ON admin_login_challenges(user_id) WHERE used_at IS NULL;
+CREATE INDEX admin_login_challenges_expiry_idx ON admin_login_challenges(expires_at);
 
 ALTER TABLE campus_roles DROP CONSTRAINT campus_roles_role_check;
 ALTER TABLE campus_roles ADD CONSTRAINT campus_roles_role_check

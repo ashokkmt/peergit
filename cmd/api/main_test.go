@@ -43,6 +43,8 @@ func TestRunInstallsConfiguredLoggerBeforeListenFailure(t *testing.T) {
 	t.Setenv("DATABASE_MAX_CONNS", "1")
 	t.Setenv("CURSOR_SIGNING_KEY", "test-only-production-cursor-key-0123456789")
 	t.Setenv("APP_ORIGIN", "https://example.edu")
+	t.Setenv("FACULTY_ORIGIN", "https://faculty.example.edu")
+	t.Setenv("ADMIN_ORIGIN", "https://admin.example.edu")
 	t.Setenv("COOKIE_SECURE", "true")
 	t.Setenv("SESSION_HASH_KEY", "test-only-session-hash-key-0123456789")
 	t.Setenv("MFA_ENCRYPTION_KEY", "test-only-mfa-encryption-key-0123456789")

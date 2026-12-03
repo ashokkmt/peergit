@@ -273,6 +273,75 @@ func (h *Handler) listCollegeDomains(w http.ResponseWriter, r *http.Request) {
 	_ = response.OK(w, map[string]any{"items": items})
 }
 
+func (h *Handler) listDepartments(w http.ResponseWriter, r *http.Request) {
+	s, _ := CurrentSession(r.Context())
+	college := s.CollegeID
+	if s.PlatformAdmin {
+		college = r.URL.Query().Get("college_id")
+	}
+	if (!s.CollegeAdmin && !s.PlatformAdmin) || college == "" {
+		h.fail(w, r, http.StatusForbidden, "college_admin_required", "department access is limited to your college", nil)
+		return
+	}
+	var items json.RawMessage
+	err := h.pool.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'name',name,'slug',slug) ORDER BY name,id),'[]'::jsonb) FROM organizations WHERE college_id=$1 AND kind='department'`, college).Scan(&items)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	_ = response.OK(w, map[string]any{"items": items})
+}
+
+func (h *Handler) createDepartment(w http.ResponseWriter, r *http.Request) {
+	s, _ := CurrentSession(r.Context())
+	in, err := request.Decode[struct {
+		Name      string `json:"name"`
+		Slug      string `json:"slug"`
+		CollegeID string `json:"college_id"`
+	}](r)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	in.Name, in.Slug = strings.TrimSpace(in.Name), strings.ToLower(strings.TrimSpace(in.Slug))
+	if len(in.Name) < 2 || len(in.Name) > 160 || !regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`).MatchString(in.Slug) {
+		h.fail(w, r, http.StatusBadRequest, "department_invalid", "enter a department name and a lowercase hyphenated slug", nil)
+		return
+	}
+	college := s.CollegeID
+	if s.PlatformAdmin {
+		college = in.CollegeID
+	}
+	if (!s.CollegeAdmin && !s.PlatformAdmin) || college == "" || (s.CollegeAdmin && in.CollegeID != "" && in.CollegeID != s.CollegeID) {
+		h.fail(w, r, http.StatusForbidden, "college_scope_denied", "department access is limited to your college", nil)
+		return
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var id string
+	err = tx.QueryRow(r.Context(), `INSERT INTO organizations(college_id,kind,slug,name) SELECT id,'department',$2,$3 FROM colleges WHERE id=$1 AND status='active' RETURNING id::text`, college, in.Slug, in.Name).Scan(&id)
+	var databaseErr *pgconn.PgError
+	if errors.As(err, &databaseErr) && databaseErr.Code == "23505" {
+		h.fail(w, r, http.StatusConflict, "department_slug_in_use", "this department slug is already in use at your college", nil)
+		return
+	}
+	if err == nil {
+		err = audit.Append(r.Context(), tx, audit.Entry{TenantID: college, ActorID: s.UserID, Action: "department.created", ResourceType: "organization", ResourceID: id, RequestID: r.Header.Get("X-Request-ID")})
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	_ = response.Created(w, map[string]string{"id": id, "name": in.Name, "slug": in.Slug})
+}
+
 func (h *Handler) addCollegeDomain(w http.ResponseWriter, r *http.Request) {
 	s, _ := CurrentSession(r.Context())
 	in, err := request.Decode[struct {

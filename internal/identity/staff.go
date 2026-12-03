@@ -34,6 +34,21 @@ func staffEmail(value string) string {
 	return email
 }
 
+func CreateCollege(ctx context.Context, pool *pgxpool.Pool, slug, name string) error {
+	slug, name = strings.TrimSpace(slug), strings.TrimSpace(name)
+	if slug == "" || name == "" {
+		return errors.New("college slug and name are required")
+	}
+	tag, err := pool.Exec(ctx, `INSERT INTO colleges(slug,name) VALUES($1,$2) ON CONFLICT(slug) DO NOTHING`, slug, name)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("college slug already exists")
+	}
+	return nil
+}
+
 // BootstrapCollegeAdmin creates a pending tenant administrator and queues a one-time password setup email.
 func BootstrapCollegeAdmin(ctx context.Context, pool *pgxpool.Pool, slug, email, key string) (bool, error) {
 	email = staffEmail(email)
@@ -184,21 +199,26 @@ func BootstrapAdmin(ctx context.Context, pool *pgxpool.Pool, email string, readP
 func (h *Handler) registerStaff(r chi.Router) {
 	r.Post("/auth/faculty/login", h.staffLogin("faculty"))
 	r.Post("/auth/admin/login", h.staffLogin("admin"))
+	r.Post("/auth/admin/login/verify", h.verifyAdminLoginOTP)
 	r.Post("/auth/faculty/password", h.setFacultyPassword)
 	r.Group(func(admin chi.Router) {
-		admin.Use(h.Middleware, h.requirePlatformAdmin)
+		admin.Use(h.Middleware, h.requireAdmin)
 		admin.Get("/admin/faculty/catalog", h.staffCatalog)
 		admin.Get("/admin/faculty", h.listStaff)
 		admin.With(h.RequireCSRF).Post("/admin/faculty", h.createStaff)
 		admin.With(h.RequireCSRF).Post("/admin/faculty/{id}/actions", h.staffAction)
 		admin.Get("/admin/domains", h.listCollegeDomains)
 		admin.With(h.RequireCSRF).Post("/admin/domains", h.addCollegeDomain)
+		admin.Get("/admin/departments", h.listDepartments)
+		admin.With(h.RequireCSRF).Post("/admin/departments", h.createDepartment)
 	})
 }
 
 func (h *Handler) staffOrigin(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Header.Get("Origin") == "" || r.Header.Get("Origin") == strings.TrimRight(h.cfg.AppOrigin, "/") {
+	portal := h.portal(r)
+	want := map[string]string{"student": h.cfg.AppOrigin, "faculty": h.cfg.FacultyOrigin, "admin": h.cfg.AdminOrigin}[portal]
+	if portal != "" && r.Header.Get("Origin") == strings.TrimRight(want, "/") {
 		return true
 	}
 	h.fail(w, r, http.StatusForbidden, "origin_rejected", "request could not be verified", nil)
@@ -208,6 +228,14 @@ func (h *Handler) staffOrigin(w http.ResponseWriter, r *http.Request) bool {
 func (h *Handler) staffLogin(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !h.staffOrigin(w, r) {
+			return
+		}
+		portal := "faculty"
+		if kind == "admin" {
+			portal = "admin"
+		}
+		if h.portal(r) != portal {
+			h.fail(w, r, http.StatusForbidden, "portal_forbidden", "use the matching staff sign-in portal", nil)
 			return
 		}
 		if h.pool == nil || len(h.cfg.SessionHashKey) < 32 {
@@ -262,6 +290,25 @@ func (h *Handler) staffLogin(kind string) http.HandlerFunc {
 			deny()
 			return
 		}
+		if kind == "admin" {
+			var mfaEnabled bool
+			if err = h.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM mfa_credentials WHERE user_id=$1 AND enabled_at IS NOT NULL)`, id).Scan(&mfaEnabled); err != nil {
+				h.err.Handle(w, r, err)
+				return
+			}
+			if !mfaEnabled {
+				if !h.rateLimitBucket(w, r, "admin-login-otp:"+id, 8) {
+					return
+				}
+				challengeID, err := h.queueAdminLoginOTP(ctx, id, college)
+				if err != nil {
+					h.err.Handle(w, r, err)
+					return
+				}
+				_ = response.JSON(w, http.StatusAccepted, map[string]string{"challenge_id": challengeID, "email": email})
+				return
+			}
+		}
 		token, err := randomToken(32)
 		if err != nil {
 			h.err.Handle(w, r, err)
@@ -283,8 +330,8 @@ func (h *Handler) staffLogin(kind string) http.HandlerFunc {
 			return
 		}
 		if err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO sessions(user_id,college_id,token_hash,csrf_hash,expires_at)
-				VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5)`, id, college, keyedHash(key, []byte(token)), keyedHash(key, []byte(sessionCSRFToken(key, token))), expires)
+			_, err = tx.Exec(ctx, `INSERT INTO sessions(user_id,college_id,portal,token_hash,csrf_hash,expires_at)
+				VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5,$6)`, id, college, portal, keyedHash(key, []byte(token)), keyedHash(key, []byte(sessionCSRFToken(key, token))), expires)
 		}
 		if err == nil {
 			err = tx.Commit(ctx)
@@ -298,7 +345,7 @@ func (h *Handler) staffLogin(kind string) http.HandlerFunc {
 	}
 }
 
-func (h *Handler) requirePlatformAdmin(next http.Handler) http.Handler {
+func (h *Handler) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		s, ok := CurrentSession(r.Context())
@@ -306,8 +353,8 @@ func (h *Handler) requirePlatformAdmin(next http.Handler) http.Handler {
 			h.fail(w, r, http.StatusUnauthorized, "authentication_required", "sign in is required", nil)
 			return
 		}
-		if (!s.PlatformAdmin && !s.CollegeAdmin) || !s.MFAEnabled || !s.MFAFresh {
-			h.fail(w, r, http.StatusForbidden, "college_admin_required", "verify your administrator authenticator", nil)
+		if s.Portal != "admin" || (!s.PlatformAdmin && !s.CollegeAdmin) || !s.MFAFresh {
+			h.fail(w, r, http.StatusForbidden, "college_admin_required", "verify your administrator sign-in", nil)
 			return
 		}
 		next.ServeHTTP(w, r)

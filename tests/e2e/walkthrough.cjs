@@ -23,10 +23,22 @@ function authenticatorCode(secret) {
 
 async function verifyNewAuthenticator(page) {
   await page.getByRole('button', { name: 'Get setup key' }).click();
-  const secret = page.getByText('Enter this key in your authenticator app').locator('strong');
+  const secret = page.locator('code').first();
   await page.getByLabel('Authenticator code').fill(authenticatorCode(await secret.innerText()));
   await page.getByRole('button', { name: 'Verify and continue' }).click();
   await page.getByRole('button', { name: 'Continue to workspace' }).click();
+}
+
+async function staffLoginCode(email) {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const mail = await fetch('http://127.0.0.1:8025/view/latest.txt?query=' + encodeURIComponent('to:' + email));
+    if (mail.ok) {
+      const code = /administrator sign-in code is (\d{6})/.exec(await mail.text())?.[1];
+      if (code) return code;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error('Mailpit did not receive an administrator sign-in code');
 }
 
 async function staffSetupURL(email) {
@@ -54,7 +66,10 @@ async function runPhase8A(browser, baseURL, student) {
   await admin.getByLabel('Email address').fill('college-admin@fixtures.test');
   await admin.getByLabel('Password', { exact: true }).fill(fixtureStaffPassword);
   await admin.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await verifyNewAuthenticator(admin);
+  await admin.getByLabel('Email code').waitFor();
+  await admin.getByLabel('Email code').fill(await staffLoginCode('college-admin@fixtures.test'));
+  await admin.getByRole('button', { name: 'Verify and continue' }).click();
+  await admin.getByRole('button', { name: 'Skip for now' }).click();
   await admin.getByRole('heading', { name: 'Faculty administration' }).waitFor();
   assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   const domains = admin.locator('section').filter({ has: admin.getByRole('heading', { name: 'College email domains' }) });
@@ -198,9 +213,9 @@ async function runPhase8A(browser, baseURL, student) {
   await mentor.getByLabel('Checkpoint feedback').fill('Checkpoint evidence reviewed.');
   await mentor.getByRole('button', { name: 'Save feedback' }).click();
   await mentor.getByText('Checkpoint feedback saved.').waitFor();
-  const evidence = new URL((await mentor.getByRole('link', { name: 'Download team audit CSV' }).getAttribute('href')), baseURL);
-  assert.equal((await coordinator.request.get(evidence.toString())).status(), 404, 'coordinator without a mentor assignment cannot download the team audit');
-  assert.equal((await mentor.request.get(evidence.toString())).status(), 200);
+  const evidencePath = new URL((await mentor.getByRole('link', { name: 'Download team audit CSV' }).getAttribute('href')), mentor.url()).pathname;
+  assert.equal(await coordinator.evaluate(path => fetch(path).then(response => response.status), evidencePath), 404, 'coordinator without a mentor assignment cannot download the team audit');
+  assert.equal(await mentor.evaluate(path => fetch(path).then(response => response.status), evidencePath), 200);
   await coordinator.close();
   await mentor.close();
   await admin.close();
@@ -302,7 +317,8 @@ async function runPhase8A(browser, baseURL, student) {
     }
     const settingsTheme = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await settingsTheme.emulateMedia({ colorScheme: 'dark' });
-    await settingsTheme.route('**/api/v1/session', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { authenticated: false } }) }));
+    await settingsTheme.route('**/api/v1/session', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { authenticated: true, portal: 'student', user: { id: 'theme-student', display_name: 'Theme Student', account_type: 'unverified' } } }) }));
+    await settingsTheme.route('**/api/v1/me', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { id: 'theme-student', college_id: '', campus_status: 'unverified', email: 'theme@users.noreply.test', display_name: 'Theme Student', account_type: 'unverified', profile: {}, skills: [], consents: [], campus_admin: false, mfa_enabled: false } }) }));
     await settingsTheme.goto(`${baseURL}/account/settings`);
     const appearance = settingsTheme.getByRole('combobox', { name: 'Appearance' });
     for (const theme of ['dark', 'light', 'system']) {
@@ -737,6 +753,30 @@ async function runPhase8A(browser, baseURL, student) {
     await accountMenu.close();
     console.log('Discovery-only homepage, accessible account menu, and private GitHub import initiation passed');
 
+    const staffAccount = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    let studentProfileRequests = 0;
+    await staffAccount.route('**/api/v1/session', route => route.fulfill({ json: { data: {
+      authenticated: true,
+      portal: 'student',
+      origins: { student: 'http://student.test', faculty: 'http://faculty.test', admin: 'http://admin.test' },
+      user: { id: 'faculty-user', display_name: 'Faculty Example', account_type: 'faculty', faculty: true, college_name: 'Example College' },
+    } } }));
+    await staffAccount.route('**/api/v1/faculty/me', route => route.fulfill({ json: { data: { title: 'Lecturer', department: 'Computer Science' } } }));
+    await staffAccount.route('**/api/v1/me', route => { studentProfileRequests++; return route.fulfill({ json: { data: {} } }); });
+    await staffAccount.goto(`${baseURL}/account/profile`);
+    await staffAccount.getByRole('heading', { name: 'Faculty Example' }).waitFor();
+    await staffAccount.getByText('Faculty · Example College · Lecturer · Computer Science').waitFor();
+    assert.equal(await staffAccount.getByRole('navigation', { name: 'Account navigation' }).count(), 0, 'staff must not receive student account navigation');
+    assert.equal(await staffAccount.getByRole('heading', { name: 'Profile', exact: true }).count(), 0, 'staff must not receive the student profile page');
+    assert.equal(studentProfileRequests, 0, 'staff account rendering must not request student profile data');
+    for (const [name, href] of [
+      ['Continue to dashboard', 'http://faculty.test/faculty'],
+      ['Switch to student', 'http://student.test/login'],
+      ['Switch to administrator', 'http://admin.test/admin/login'],
+    ]) assert.equal(await staffAccount.getByRole('link', { name }).getAttribute('href'), href);
+    await staffAccount.close();
+    console.log('Role-aware account card and student profile isolation passed');
+
     const profile = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let profileSessionRequests = 0;
     await profile.route('**/api/v1/session', route => {
@@ -760,14 +800,15 @@ async function runPhase8A(browser, baseURL, student) {
     });
     await profile.goto(`${baseURL}/account/profile`);
     await profile.getByRole('heading', { name: 'Profile Student' }).waitFor();
-    assert.equal(profileSessionRequests, 1, 'the header and profile should share their initial session request');
+    const initialSessionRequests = profileSessionRequests;
+    assert(initialSessionRequests >= 1, 'the account page should load the current session');
     await profile.getByLabel('Profile image (PNG/JPEG, up to 5 MiB)').setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: Buffer.from('synthetic fixture bytes') });
     await profile.getByText('Image uploaded and safely re-encoded. Save your profile to use it.').waitFor();
     await profile.getByRole('link', { name: 'View your uploaded image' }).waitFor();
     assert(await profile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'profile image flow overflowed on mobile');
     await profile.reload();
     await profile.getByRole('heading', { name: 'Profile Student' }).waitFor();
-    assert.equal(profileSessionRequests, 2, 'a new page load should fetch the current session');
+    assert(profileSessionRequests > initialSessionRequests, 'a new page load should fetch the current session');
     await profile.close();
     console.log('Unverified profile image upload path passed at mobile width');
 

@@ -51,7 +51,7 @@ export default function LoginPage() {
               Continue with GitHub <span aria-hidden="true">→</span>
             </a>
 
-            <a className="w-fit text-sm font-medium text-link hover:underline" href="/faculty/login">
+            <a className="w-fit text-sm font-medium text-link hover:underline" href={`${process.env.NEXT_PUBLIC_FACULTY_ORIGIN ?? "https://faculty.localhost"}/faculty/login`}>
               Not student? Sign in as faculty
             </a>
 
