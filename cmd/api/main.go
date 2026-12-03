@@ -18,7 +18,9 @@ import (
 	"peergit/internal/academic"
 	"peergit/internal/campus"
 	"peergit/internal/collaboration"
+	"peergit/internal/events"
 	"peergit/internal/github"
+	"peergit/internal/governance"
 	"peergit/internal/health"
 	"peergit/internal/identity"
 	"peergit/internal/media"
@@ -87,6 +89,8 @@ func run() error {
 	notificationHandler := notification.NewHandler(pool, identityHandler)
 	portfolioHandler := portfolio.NewHandler(pool, identityHandler, errorManager)
 	academicHandler := academic.NewHandler(pool, identityHandler, errorManager)
+	eventHandler := events.NewHandler(pool, identityHandler, errorManager)
+	governanceHandler := governance.NewHandler(pool, identityHandler, objectStore, errorManager)
 	githubClient := github.New()
 	if cfg.GitHubAPIURL != "" {
 		githubClient.API = cfg.GitHubAPIURL
@@ -105,7 +109,7 @@ func run() error {
 		Forge: repository.ForgeConfig{URL: cfg.PBLForgeURL, Owner: cfg.PBLForgeOwner, Token: cfg.PBLForgeToken, WebhookURL: cfg.PBLWebhookURL, WebhookSecret: cfg.PBLWebhookSecret},
 	}, logger, errorManager)
 	webhookHandler := campus.NewResendWebhookHandler(pool, cfg.ResendWebhookSecret, cfg.VerificationHashKey, logger)
-	router := httpserver.NewRouter(healthHandler, logger, errorManager, webhookHandler.Register, identityHandler.Register, campusHandler.Register, mediaHandler.Register, projectHandler.Register, recruitmentHandler.Register, collaborationHandler.Register, notificationHandler.Register, repositoryHandler.Register, portfolioHandler.Register, academicHandler.Register)
+	router := httpserver.NewRouter(healthHandler, logger, errorManager, webhookHandler.Register, identityHandler.Register, campusHandler.Register, mediaHandler.Register, projectHandler.Register, recruitmentHandler.Register, collaborationHandler.Register, notificationHandler.Register, repositoryHandler.Register, portfolioHandler.Register, academicHandler.Register, eventHandler.Register, governanceHandler.Register)
 
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {

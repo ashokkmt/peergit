@@ -81,7 +81,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		FROM projects p
 		LEFT JOIN project_skills ps ON ps.project_id=p.id AND ps.college_id=p.college_id
 		LEFT JOIN skills sk ON sk.id=ps.skill_id
-		WHERE p.college_id=$1 AND p.lifecycle='active' AND p.visibility IN ('campus','public')
+		WHERE p.college_id=$1 AND p.lifecycle='active' AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records sc WHERE sc.user_id=p.created_by AND sc.purpose='portfolio' AND sc.revoked_at IS NULL)))
 		AND p.github_revoke_deadline IS NULL
 		AND ($2='' OR p.search_document @@ plainto_tsquery('english',$2) OR p.title OPERATOR(public.%) $2 OR p.summary OPERATOR(public.%) $2)
 		GROUP BY p.id ORDER BY CASE WHEN $2='' THEN 0 ELSE ts_rank(p.search_document,plainto_tsquery('english',$2)) END DESC,p.updated_at DESC,p.id DESC LIMIT $3`, s.CollegeID, query, discoveryPageSize)
@@ -118,7 +118,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	roles := []roleResult{}
 	rows, err = h.pool.Query(r.Context(), `SELECT p.id::text,rr.id::text,rr.title,p.summary,p.title,rr.difficulty,rr.good_first_task,rr.prerequisite_skills
 		FROM project_roles rr JOIN projects p ON p.id=rr.project_id AND p.college_id=rr.college_id
-		WHERE p.college_id=$1 AND p.lifecycle='active' AND p.visibility IN ('campus','public') AND p.github_revoke_deadline IS NULL AND rr.status='open'
+		WHERE p.college_id=$1 AND p.lifecycle='active' AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records sc WHERE sc.user_id=p.created_by AND sc.purpose='portfolio' AND sc.revoked_at IS NULL))) AND p.github_revoke_deadline IS NULL AND rr.status='open'
 		AND ($2='' OR rr.title OPERATOR(public.%) $2 OR rr.title ILIKE '%' || $2 || '%' OR p.search_document @@ plainto_tsquery('english',$2))
 		ORDER BY CASE WHEN $2='' THEN 0 ELSE public.similarity(rr.title,$2) END DESC,rr.created_at DESC,rr.id DESC LIMIT $3`, s.CollegeID, query, discoveryPageSize)
 	if err != nil {
@@ -212,7 +212,7 @@ func (h *Handler) feed(w http.ResponseWriter, r *http.Request) {
 		WHERE d.college_id=$1 AND d.status='open'
 		), visible AS (
 		SELECT f.* FROM feed_items f JOIN projects p ON p.id=f.project_id AND p.college_id=$1
-		WHERE ((p.project_context='ordinary' AND ((p.lifecycle='active' AND p.visibility IN ('campus','public'))
+		WHERE ((p.project_context='ordinary' AND ((p.lifecycle='active' AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records sc WHERE sc.user_id=p.created_by AND sc.purpose='portfolio' AND sc.revoked_at IS NULL))))
 			 OR EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2)))
 			 OR EXISTS(SELECT 1 FROM pbl_teams t JOIN pbl_active_team_members m ON m.team_id=t.id AND m.user_id=$2
 				WHERE t.project_id=p.id AND t.college_id=p.college_id))

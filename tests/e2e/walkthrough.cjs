@@ -141,7 +141,7 @@ const { chromium } = require('playwright');
       ['/preview/native', 'PeerGit hosted repositories', true],
       ['/u/example-student', 'Example Student', false],
       ['/campus/overview', 'Campus overview', true],
-      ['/campus/reports', 'Cohorts, verification & reports', true],
+      ['/campus/reports', 'Campus reports and safety', false],
     ]) {
       await previews.goto(baseURL + path);
       await previews.getByRole('heading', { level: 1, name: heading }).waitFor();

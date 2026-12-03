@@ -94,6 +94,9 @@ export function SiteHeader({ workspace = false }: { workspace?: boolean }) {
               </a>
               {session.user?.college_id && (
                 <>
+                  <a className={menuItemClass} href="/events">
+                    Events
+                  </a>
                   <a className={menuItemClass} href="/home">
                     My workspace
                   </a>
@@ -126,7 +129,7 @@ export function SiteHeader({ workspace = false }: { workspace?: boolean }) {
         </div>
 
         <nav
-          className="hidden md:flex items-center justify-self-center gap-5 lg:gap-6"
+          className="hidden md:flex items-center justify-self-center gap-4 lg:gap-5"
           aria-label="Main navigation"
         >
           <a
@@ -164,6 +167,13 @@ export function SiteHeader({ workspace = false }: { workspace?: boolean }) {
                 aria-current={pathname === "/feed" ? "page" : undefined}
               >
                 Campus feed
+              </a>
+              <a
+                className={navLinkClass}
+                href="/events"
+                aria-current={pathname.startsWith("/events") ? "page" : undefined}
+              >
+                Events
               </a>
               <a
                 className={navLinkClass}

@@ -199,6 +199,9 @@ func TestPhase3ProjectRecruitmentAndOwnershipFlows(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicProjectID := seedImportedProject("phase3-public", "Public project", "A public preview", "public", "active", 930003)
+	if _, err := pool.Exec(ctx, `INSERT INTO consent_records(user_id,purpose,policy_version) VALUES($1,'portfolio','phase8-showcase')`, users["lead"]); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, `
 		WITH example AS (
 			INSERT INTO contributions(college_id,repository_id,kind,canonical_id,title)

@@ -181,6 +181,136 @@ paths:
       responses:
         '200': { description: MFA verified }
         '401': { description: Code invalid }
+  /api/v1/events:
+    get:
+      operationId: listCampusEvents
+      summary: List published upcoming events in the current campus
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Published campus events }
+        '403': { description: Campus scope or policy consent required }
+    post:
+      operationId: createCampusEvent
+      summary: Create a draft event for a managed club or organization
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfToken' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventCreate' }
+      responses:
+        '201': { description: Draft event created }
+        '403': { description: Organization manager access required }
+        '422': { description: Event limits or dates are invalid }
+  /api/v1/events/manage:
+    get:
+      operationId: listManagedEvents
+      summary: List events in organizations managed by the current user
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Managed events } }
+  /api/v1/events/organizations:
+    get:
+      operationId: listEventOrganizations
+      summary: List event-capable organizations managed by the current user
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Organizer choices } }
+  /api/v1/events/{id}:
+    get:
+      operationId: getCampusEvent
+      summary: Read a published event or a managed draft in the current campus
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Event details and current user's registration/team state }, '404': { description: Event unavailable } }
+  /api/v1/events/{id}/registrations:
+    post:
+      operationId: registerForEvent
+      summary: Register or join the capacity-controlled waitlist
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '201': { description: Registration state returned }, '409': { description: Registration closed or already exists } }
+  /api/v1/events/{id}/teams:
+    post:
+      operationId: createEventTeam
+      summary: Create a team and issue a one-time join code
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '201': { description: Team and one-time join code created }, '409': { description: Registration or team formation unavailable } }
+  /api/v1/events/{id}/teams/join:
+    post:
+      operationId: joinEventTeam
+      summary: Join a registered event team with its one-time code
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Team joined }, '404': { description: Team unavailable } }
+  /api/v1/events/{id}/publish:
+    post:
+      operationId: publishCampusEvent
+      summary: Publish a managed draft event
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Event published }, '403': { description: Organizer access required }, '409': { description: Event is not a draft } }
+  /api/v1/events/{id}/tracks:
+    get:
+      operationId: listEventTracks
+      summary: List visible event tracks
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Event tracks }, '404': { description: Event unavailable } }
+    post:
+      operationId: createEventTrack
+      summary: Add a track to a managed draft event
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '201': { description: Track added }, '403': { description: Organizer access required } }
+  /api/v1/events/{id}/registrations/cancel:
+    post:
+      operationId: cancelEventRegistration
+      summary: Cancel registration and promote an eligible waitlisted participant
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Registration cancelled }, '409': { description: Leave the event team first or registration is unavailable } }
+  /api/v1/events/{id}/submissions:
+    get:
+      operationId: listEventSubmissions
+      summary: List submissions visible to the organizer or the caller's team
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Authorized event receipt summaries } }
+    post:
+      operationId: createEventSubmission
+      summary: Record an immutable non-Git event submission and queue receipt verification
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses: { '201': { description: Receipt time, on-time state, hash, and verification state }, '409': { description: Team or event is not accepting submissions } }
+  /api/v1/events/{id}/exports/participants.csv:
+    get:
+      operationId: exportEventParticipants
+      summary: Download a tenant-scoped formula-safe CSV for event organizers
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: Organizer-only CSV export, content: { text/csv: { schema: { type: string } } } }, '403': { description: Organizer access required } }
+  /api/v1/events/{id}/submissions/{submissionID}/retry:
+    post:
+      operationId: retryEventReceiptVerification
+      summary: Requeue verification for the same immutable failed receipt
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: path, name: submissionID, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Receipt verification queued }, '403': { description: Organizer access required } }
+  /api/v1/events/{id}/submissions/{submissionID}/result:
+    post:
+      operationId: saveEventResult
+      summary: Add a basic result to a verified submission before publication
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { in: path, name: submissionID, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Result saved }, '409': { description: Submission is not verified or results are published } }
+  /api/v1/events/{id}/results/publish:
+    post:
+      operationId: publishEventResults
+      summary: Publish event results after the event has ended
+      security: [{ sessionCookie: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/CsrfToken' }]
+      responses: { '200': { description: Results published }, '409': { description: Event has not ended or results are already published } }
   /api/v1/organizations:
     get:
       operationId: listOrganizations
@@ -926,6 +1056,241 @@ paths:
       responses:
         '202': { description: Accepted or already seen }
         '401': { description: Invalid signature }
+  /api/v1/admin/governance/cases:
+    get:
+      operationId: listModerationCases
+      summary: List the campus moderation queue for moderators with fresh MFA
+      responses:
+        '200': { description: Tenant-scoped case queue, content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } } }
+        '403': { description: Campus role or fresh MFA is required }
+  /api/v1/admin/governance/cases/{id}/decision:
+    post:
+      operationId: decideModerationCase
+      summary: Record a reasoned moderation decision
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, reason]
+              properties:
+                decision: { type: string, enum: [hide_content, no_action] }
+                reason: { type: string, minLength: 5, maxLength: 1000 }
+      responses:
+        '200': { description: Decision recorded in the immutable case timeline }
+        '403': { description: Campus role or fresh MFA is required }
+  /api/v1/governance/cases/{id}/appeals:
+    post:
+      operationId: createModerationAppeal
+      summary: Appeal a moderation decision on the caller's own content
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 10, maxLength: 2000 } } }
+      responses:
+        '201': { description: Appeal submitted }
+        '404': { description: Case is unavailable to the caller }
+  /api/v1/me/governance/cases:
+    get:
+      operationId: listMyGovernanceCases
+      summary: List moderation cases concerning the signed-in student
+      responses:
+        '200': { description: Caller-scoped case list, content: { application/json: { schema: { $ref: '#/components/schemas/SuccessEnvelope' } } } }
+  /api/v1/governance/cases/{id}/events:
+    get:
+      operationId: listGovernanceCaseEvents
+      summary: Read a case timeline when authorized as its subject or reviewer
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Private immutable case events }
+        '404': { description: Case is unavailable to the caller }
+  /api/v1/admin/governance/appeals:
+    get:
+      operationId: listModerationAppeals
+      summary: List pending campus appeals
+      responses:
+        '200': { description: Tenant-scoped appeal queue }
+  /api/v1/admin/governance/appeals/{id}/decision:
+    post:
+      operationId: decideModerationAppeal
+      summary: Uphold or reverse an appeal with a reason
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [decision, reason], properties: { decision: { type: string, enum: [upheld, reversed] }, reason: { type: string, minLength: 5, maxLength: 1000 } } }
+      responses:
+        '200': { description: Appeal decision recorded }
+  /api/v1/campus/reports/summary:
+    get:
+      operationId: getCampusAggregateSummary
+      summary: Read campus cohort aggregates with groups below five suppressed
+      responses:
+        '200': { description: Suppressed tenant-scoped aggregates }
+        '403': { description: Campus administrator with fresh MFA is required }
+  /api/v1/campus/reports/export-grants:
+    get:
+      operationId: listCampusExportGrants
+      summary: List scoped campus export requests and grants
+      responses:
+        '200': { description: Tenant-scoped export grants }
+    post:
+      operationId: requestCampusExportGrant
+      summary: Request a cohort export for a stated purpose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [scope_id, purpose], properties: { scope_id: { type: string, format: uuid }, purpose: { type: string, minLength: 5, maxLength: 500 } } }
+      responses:
+        '201': { description: Export request awaiting a second administrator's approval }
+  /api/v1/admin/campus/reports/export-grants/{id}/decision:
+    post:
+      operationId: decideCampusExportGrant
+      summary: Approve or reject an export grant with separation of duties
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Export grant decision recorded }
+        '403': { description: Requester cannot approve their own export }
+  /api/v1/campus/reports/export-grants/{id}.csv:
+    get:
+      operationId: downloadCampusAggregateCSV
+      summary: Download an approved, scoped, formula-safe CSV
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: CSV export with no-store caching, content: { text/csv: { schema: { type: string } } } }
+        '404': { description: Grant is unavailable, unapproved, or expired }
+  /api/v1/admin/governance/incidents:
+    get:
+      operationId: listCampusIncidents
+      summary: List tenant-scoped operational incidents
+      responses:
+        '200': { description: Incident list }
+    post:
+      operationId: createCampusIncident
+      summary: Record an incident with a reasoned immutable event
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [title, summary, severity, reason], properties: { title: { type: string, minLength: 3, maxLength: 160 }, summary: { type: string, minLength: 3, maxLength: 2000 }, severity: { type: string, enum: [low, moderate, high, critical] }, reason: { type: string, minLength: 3, maxLength: 1000 } } }
+      responses:
+        '201': { description: Incident recorded }
+  /api/v1/admin/governance/incidents/{id}:
+    patch:
+      operationId: updateCampusIncident
+      summary: Change incident status with a reason
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [state, reason], properties: { state: { type: string, enum: [mitigating, resolved] }, reason: { type: string, minLength: 3, maxLength: 1000 } } }
+      responses:
+        '200': { description: Incident status changed }
+  /api/v1/admin/governance/incidents/{id}/events:
+    get:
+      operationId: listCampusIncidentEvents
+      summary: Read the tenant-scoped immutable incident history
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Private incident event history }
+  /api/v1/me/privacy-requests:
+    get:
+      operationId: listMyPrivacyRequests
+      summary: List the caller's privacy export and deletion requests
+      responses:
+        '200': { description: Caller-scoped privacy requests }
+    post:
+      operationId: createPrivacyRequest
+      summary: Create a data export or account deletion request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [type], properties: { type: { type: string, enum: [export, deletion] }, reason: { type: string, maxLength: 1000 } } }
+      responses:
+        '201': { description: Export ready or deletion pending review }
+  /api/v1/me/privacy-requests/{id}/download:
+    get:
+      operationId: downloadMyPrivacyExport
+      summary: Download the caller's unexpired data export
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: JSON export, content: { application/json: { schema: { type: object } } } }
+        '404': { description: Export is unavailable or expired }
+  /api/v1/admin/governance/privacy-requests:
+    get:
+      operationId: listCampusDeletionRequests
+      summary: List deletion requests awaiting campus review
+      responses:
+        '200': { description: Tenant-scoped deletion requests }
+  /api/v1/admin/governance/privacy-requests/{id}/decision:
+    post:
+      operationId: decideDeletionRequest
+      summary: Approve or reject a deletion request with separation of duties
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Deletion review recorded }
+  /api/v1/admin/governance/privacy-requests/{id}/execute:
+    post:
+      operationId: executeDeletionLedger
+      summary: Execute an approved deletion ledger after ownership transfer
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Deletion ledger completed }
+        '409': { description: Ownership transfer is required }
+  /api/v1/admin/governance/privacy-requests/{id}/replay:
+    post:
+      operationId: replayRestoredDeletionLedger
+      summary: Reapply a completed deletion ledger before restored campus access opens
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Restored personal data was scrubbed again and its ledger completed }
+        '409': { description: Restored ledger is incomplete or ownership transfer is required }
+        '404': { description: Completed deletion request is unavailable }
+  /api/v1/admin/governance/support-grants:
+    get:
+      operationId: listSupportAccessGrants
+      summary: List tenant-scoped support access requests
+      responses:
+        '200': { description: Support grants }
+    post:
+      operationId: requestSupportAccessGrant
+      summary: Request minimum-scope support access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [resource_type, resource_id, reason], properties: { resource_type: { type: string, enum: [case, export, incident, account] }, resource_id: { type: string, format: uuid }, reason: { type: string, minLength: 10, maxLength: 1000 } } }
+      responses:
+        '201': { description: Request awaiting independent approval }
+  /api/v1/admin/governance/support-grants/{id}/decision:
+    post:
+      operationId: decideSupportAccessGrant
+      summary: Approve scoped support access for at most 24 hours or deny it
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [decision, reason], properties: { decision: { type: string, enum: [approved, denied] }, hours: { type: integer, minimum: 1, maximum: 24 }, reason: { type: string, minLength: 5, maxLength: 1000 } } }
+      responses:
+        '200': { description: Support grant decision recorded }
+  /api/v1/admin/governance/support-grants/{id}/resource:
+    get:
+      operationId: readSupportResourceMetadata
+      summary: Read non-content support metadata during an active grant
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Safe resource metadata, with access audited }
+        '403': { description: Grant is not active, scoped, or unexpired }
+
 components:
   parameters:
     CsrfToken:
@@ -933,6 +1298,11 @@ components:
       name: X-CSRF-Token
       required: true
       schema: { type: string }
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 200 }
   securitySchemes:
     pblGitCredential:
       type: http
@@ -943,6 +1313,23 @@ components:
       in: cookie
       name: __Host-peergit_session
   schemas:
+    EventCreate:
+      type: object
+      required: [organization_id, title, summary, starts_at, ends_at, registration_opens_at, registration_closes_at, team_deadline, submission_deadline, capacity, team_min, team_max]
+      properties:
+        organization_id: { type: string, format: uuid }
+        title: { type: string, minLength: 3, maxLength: 160 }
+        summary: { type: string, minLength: 1, maxLength: 500 }
+        description: { type: string, maxLength: 12000 }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        registration_opens_at: { type: string, format: date-time }
+        registration_closes_at: { type: string, format: date-time }
+        team_deadline: { type: string, format: date-time }
+        submission_deadline: { type: string, format: date-time }
+        capacity: { type: integer, minimum: 1, maximum: 5000 }
+        team_min: { type: integer, minimum: 1, maximum: 20 }
+        team_max: { type: integer, minimum: 1, maximum: 20 }
     PBLOffering:
       type: object
       required: [course_id, term_id, closes_at, phase_one_due, phase_two_due, phase_three_due]

@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"peergit/internal/campus"
+	"peergit/internal/events"
 	"peergit/internal/github"
+	"peergit/internal/governance"
 	"peergit/internal/notification"
 	"peergit/internal/platform/config"
 	"peergit/internal/platform/database"
@@ -59,7 +61,7 @@ func run() error {
 	workerName += "-" + strconv.Itoa(os.Getpid())
 	workerCtx, cancelWorker := context.WithCancel(ctx)
 	defer cancelWorker()
-	results := make(chan error, 7)
+	results := make(chan error, 9)
 	githubClient := github.New()
 	if cfg.GitHubAPIURL != "" {
 		githubClient.API = cfg.GitHubAPIURL
@@ -83,6 +85,7 @@ func run() error {
 	jobHandlers["campus_verification_email"] = campus.DeliveryHandler(pool, cfg.VerificationEmailKey, campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode, Resend: resendSender, SuppressionKey: cfg.VerificationHashKey})
 	notificationMail := notification.Mail{Sender: resendSender, From: cfg.SMTPFrom, AppOrigin: cfg.AppOrigin, SuppressionKey: cfg.VerificationHashKey}
 	jobHandlers["notification_email"] = notification.EmailJobHandler(pool, notificationMail, campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode, SuppressionKey: cfg.VerificationHashKey})
+	jobHandlers["event_submission_verify"] = events.VerifyJob(pool)
 	go func() {
 		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-email", jobHandlers, logger, 2, []string{"campus_verification_email"})
 	}()
@@ -92,7 +95,10 @@ func run() error {
 	go func() {
 		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-notification-email", jobHandlers, logger, 1, []string{"notification_email"})
 	}()
-	taskCount := 8
+	go func() {
+		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-event-submissions", jobHandlers, logger, 1, []string{"event_submission_verify"})
+	}()
+	taskCount := 9
 	if cfg.PBLForgeURL != "" {
 		taskCount++
 		go func() {
@@ -123,6 +129,7 @@ func run() error {
 			if err := repository.CleanupExpiredGitHubImports(workerCtx, pool); err != nil {
 				logger.ErrorContext(workerCtx, "expired GitHub import cleanup failed", "error", err)
 			}
+			governance.CleanupExpired(workerCtx, pool, logger)
 			select {
 			case <-workerCtx.Done():
 				results <- nil
