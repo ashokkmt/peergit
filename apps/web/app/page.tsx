@@ -54,7 +54,7 @@ export default function Home() {
   return (
     <>
       <a
-        className="fixed z-100 left-4 -top-20 px-4 py-2.5 bg-primary text-on-primary rounded-lg font-semibold no-underline focus:top-3"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 rounded-lg bg-primary px-4 py-2.5 font-semibold text-on-primary no-underline"
         href="#main-content"
       >
         Skip to content
