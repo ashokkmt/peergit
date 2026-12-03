@@ -160,10 +160,13 @@ func TestPhase2SessionConsentAdminAndTenantIsolation(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM campus_roles WHERE college_id=$1 AND user_id=$2 AND role='campus_admin'`, collegeID, targetID); err != nil {
 		t.Fatal(err)
 	}
-	mutate(http.MethodPost, "/api/v1/admin/roles", `{"user_id":"`+targetID+`","role":"faculty"}`, http.StatusOK)
-	var facultyRole bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM campus_roles WHERE college_id=$1 AND user_id=$2 AND role='faculty')`, collegeID, targetID).Scan(&facultyRole); err != nil || !facultyRole {
-		t.Fatalf("audited campus role grant missing: exists=%v err=%v", facultyRole, err)
+	mutate(http.MethodPost, "/api/v1/admin/roles", `{"user_id":"`+targetID+`","role":"faculty"}`, http.StatusBadRequest)
+	mutate(http.MethodPost, "/api/v1/admin/roles", `{"user_id":"`+targetID+`","role":"pbl_coordinator"}`, http.StatusBadRequest)
+	mutate(http.MethodPost, "/api/v1/admin/faculty", `{}`, http.StatusForbidden)
+	mutate(http.MethodPost, "/api/v1/admin/roles", `{"user_id":"`+targetID+`","role":"moderator"}`, http.StatusOK)
+	var moderatorRole bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM campus_roles WHERE college_id=$1 AND user_id=$2 AND role='moderator')`, collegeID, targetID).Scan(&moderatorRole); err != nil || !moderatorRole {
+		t.Fatalf("audited campus role grant missing: exists=%v err=%v", moderatorRole, err)
 	}
 	var privateMediaID string
 	if err := pool.QueryRow(ctx, `INSERT INTO media(college_id,owner_user_id,object_key,mime_type,byte_size,sha256,scan_status,visibility)
@@ -213,7 +216,8 @@ func TestPhase2SessionConsentAdminAndTenantIsolation(t *testing.T) {
 		t.Fatalf("revoked user accessed campus administration: status=%d body=%s", revokedAdminResponse.Code, revokedAdminResponse.Body.String())
 	}
 	mutate(http.MethodPost, "/api/v1/admin/organizations", `{"kind":"club","slug":"robotics-club","name":"Robotics Club"}`, http.StatusCreated)
-	mutate(http.MethodPost, "/api/v1/admin/invitations", `{"email":"guest@outside.test","account_type":"external","external_access_kind":"mentor","expires_hours":24}`, http.StatusCreated)
+	mutate(http.MethodPost, "/api/v1/admin/invitations", `{"email":"guest@outside.test","account_type":"external","external_access_kind":"mentor","expires_hours":24}`, http.StatusBadRequest)
+	mutate(http.MethodPost, "/api/v1/admin/invitations", `{"email":"guest@outside.test","account_type":"external","external_access_kind":"organization_guest","expires_hours":24}`, http.StatusCreated)
 	mutate(http.MethodPost, "/api/v1/admin/users/"+targetID+"/status", `{"suspended":true}`, http.StatusOK)
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM users WHERE id=$1`, targetID).Scan(&status); err != nil || status != "suspended" {

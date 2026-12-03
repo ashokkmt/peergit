@@ -16,7 +16,7 @@ const pillars = [
   },
   {
     title: "Discover campus work and learn together.",
-    body: "Share ordinary project cards and collaborate through GitHub. PBL teams submit PeerGit checkpoints for faculty review.",
+    body: "Share ordinary project cards and collaborate through GitHub. PBL teams submit PeerGit checkpoints for their coursework.",
     example: "Example: A PBL checkpoint is pinned to the exact pushed commit.",
   },
 ] as const;
@@ -272,7 +272,7 @@ export default function Home() {
                 See how campus projects are progressing.
               </h2>
               <p className="text-sm leading-[21px] text-muted m-0">
-                Colleges get a dedicated console for verified affiliation, faculty supervision,
+                Colleges get a dedicated console for verified affiliation, coursework oversight,
                 consented showcases, and cohort reports that link directly back to authorized
                 evidence.
               </p>
@@ -339,7 +339,7 @@ export default function Home() {
                 <p className="text-sm leading-[21px] text-muted m-0">
                   Goal: Publish live campus shuttle arrival boards across 4 stops. Outcome: Deployed
                   to 1,200 daily riders. Students can share this ordinary GitHub project on their
-                  campus profile; PBL checkpoints are reviewed separately by faculty.
+                  campus profile. PBL checkpoints stay in the coursework workspace.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">

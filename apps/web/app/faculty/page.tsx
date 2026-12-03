@@ -1,5 +1,5 @@
-import { AcademicPortal } from "@/components/academic/academic-portal";
+import { FacultyWorkspace } from "@/components/staff/faculty";
 
 export default function FacultyPage() {
-  return <AcademicPortal section="faculty" />;
+  return <FacultyWorkspace screen="faculty" />;
 }

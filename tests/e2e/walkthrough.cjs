@@ -1,7 +1,211 @@
 const assert = require('node:assert/strict');
-const { createHash, randomBytes } = require('node:crypto');
+const { createHash, createHmac, randomBytes } = require('node:crypto');
 const { createServer } = require('node:http');
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { devNull, tmpdir } = require('node:os');
+const { join, resolve, sep } = require('node:path');
 const { chromium } = require('playwright');
+
+const fixtureStaffPassword = 'synthetic browser faculty passphrase';
+
+function authenticatorCode(secret) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const character of secret) bits += alphabet.indexOf(character).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map(byte => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const digest = createHmac('sha1', key).update(counter).digest();
+  const offset = digest.at(-1) & 15;
+  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+async function verifyNewAuthenticator(page) {
+  await page.getByRole('button', { name: 'Get setup key' }).click();
+  const secret = page.getByText('Enter this key in your authenticator app').locator('strong');
+  await page.getByLabel('Authenticator code').fill(authenticatorCode(await secret.innerText()));
+  await page.getByRole('button', { name: 'Verify and continue' }).click();
+  await page.getByRole('button', { name: 'Continue to workspace' }).click();
+}
+
+async function staffSetupURL(email) {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    const mail = await fetch('http://127.0.0.1:8025/view/latest.txt?query=' + encodeURIComponent('to:' + email));
+    if (mail.ok) {
+      const link = /https?:\/\/[^\s<>]+\/(?:admin|faculty)\/password#[A-Za-z0-9_-]{43}/.exec(await mail.text())?.[0];
+      if (link) return link;
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error('Mailpit did not receive a faculty setup link');
+}
+
+async function runPhase8A(browser, baseURL, student) {
+  const admin = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await admin.goto(await staffSetupURL('college-admin@fixtures.test'));
+  await admin.getByLabel('New password').fill(fixtureStaffPassword);
+  await admin.getByLabel('Confirm password').fill(fixtureStaffPassword);
+  await admin.getByRole('button', { name: 'Save password' }).click();
+  await admin.getByText('Password saved. You can sign in now.').waitFor();
+  await admin.getByRole('link', { name: 'Administrator sign-in' }).click();
+  await admin.goto(baseURL + '/admin/login');
+  await admin.getByLabel('Email address').fill('college-admin@fixtures.test');
+  await admin.getByLabel('Password', { exact: true }).fill(fixtureStaffPassword);
+  await admin.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await verifyNewAuthenticator(admin);
+  await admin.getByRole('heading', { name: 'Faculty administration' }).waitFor();
+  assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  const domains = admin.locator('section').filter({ has: admin.getByRole('heading', { name: 'College email domains' }) });
+  await domains.getByLabel('Domain').fill('local.edu');
+  await domains.getByRole('button', { name: 'Add domain' }).click();
+  await admin.getByText('College domain added. Students can now verify with addresses from this domain.').waitFor();
+
+  const faculty = {};
+  for (const [role, name] of [['coordinator', 'Browser Coordinator'], ['mentor', 'Browser Mentor']]) {
+    const email = role + '@fixtures.test';
+    const invite = admin.locator('section').filter({ has: admin.getByRole('heading', { name: 'Invite faculty' }) });
+    await invite.getByLabel('Full name').fill(name);
+    await invite.getByLabel('Email address').fill(email);
+    await invite.getByLabel('Academic title').fill('Instructor');
+    await invite.getByRole('button', { name: 'Send setup email' }).click();
+    await admin.getByRole('heading', { name }).waitFor();
+    if (role === 'coordinator') {
+      await admin.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: 'Grant PBL coordinator' }).click();
+      await admin.getByText('Coordinator access granted.').waitFor();
+    }
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(await staffSetupURL(email));
+    await page.getByLabel('New password').fill(fixtureStaffPassword);
+    await page.getByLabel('Confirm password').fill(fixtureStaffPassword);
+    await page.getByRole('button', { name: 'Save password' }).click();
+    await page.getByText('Password saved. You can sign in now.').waitFor();
+    await page.getByRole('link', { name: 'Faculty sign-in' }).click();
+    await page.getByLabel('Email address').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(fixtureStaffPassword);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const projectList = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/academic/projects');
+    await page.getByRole('button', { name: 'Accept and continue' }).click();
+    await page.getByRole('heading', { name: 'Guide campus research and project work' }).waitFor();
+    assert.equal((await projectList).status(), 200);
+    faculty[role] = page;
+  }
+  const { coordinator, mentor } = faculty;
+  await coordinator.getByRole('link', { name: 'PBL coordination' }).click();
+  await verifyNewAuthenticator(coordinator);
+  const panel = (page, name) => page.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  const course = panel(coordinator, 'Create a PBL course');
+  await course.getByLabel('Course code').fill('BCA-OS');
+  await course.getByLabel('Course title').fill('Operating Systems');
+  await course.getByRole('button', { name: 'Create course' }).click();
+  await coordinator.getByText('PBL course created.').waitFor();
+  const term = panel(coordinator, 'Set up a term');
+  const future = hours => {
+    const date = new Date(Date.now() + hours * 3_600_000);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  };
+  await term.getByLabel('Term name').fill('Browser Term');
+  await term.getByLabel('Starts on').fill(future(0).slice(0, 10));
+  await term.getByLabel('Ends on').fill(future(24 * 30).slice(0, 10));
+  await term.getByRole('button', { name: 'Create term' }).click();
+  await coordinator.getByText('Term created.').waitFor();
+  const cohort = panel(coordinator, 'Create a PBL cohort');
+  await cohort.getByLabel('Course').selectOption({ label: 'BCA-OS · Operating Systems' });
+  await cohort.getByLabel('Term').selectOption({ label: 'Browser Term' });
+  await cohort.getByLabel('Cohort name').fill('A1');
+  await cohort.getByRole('button', { name: 'Create cohort' }).click();
+  await coordinator.getByText('Cohort created.').waitFor();
+
+  const studentSession = await student.request.get(baseURL + '/api/v1/session').then(response => response.json());
+  const studentID = /^Test Student (\d+)$/.exec(studentSession.data.user.display_name)?.[1];
+  assert(studentID, 'expected the synthetic OAuth fixture display name');
+  const studentHandle = 'github_' + studentID;
+  const enroll = panel(coordinator, 'Enroll a verified student');
+  await enroll.getByLabel('Cohort', { exact: true }).selectOption({ label: 'BCA-OS · Browser Term · A1' });
+  await enroll.getByLabel('Student handle').fill(studentHandle);
+  await enroll.getByRole('button', { name: 'Enroll student' }).click();
+  await coordinator.getByText('Student enrolled.').waitFor();
+  const publish = panel(coordinator, 'Publish registration');
+  await publish.getByLabel('Subject').selectOption({ label: 'BCA-OS · Operating Systems' });
+  await publish.getByLabel('Term').selectOption({ label: 'Browser Term' });
+  for (const [label, hours] of [['Registration closes', 24], ['Phase 1 deadline', 48], ['Phase 2 deadline', 72], ['Phase 3 deadline', 96]]) {
+    await publish.getByLabel(label).fill(future(hours));
+  }
+  await publish.getByRole('button', { name: 'Publish form' }).click();
+  await coordinator.getByText('Registrations opened.').waitFor();
+
+  await student.goto(baseURL + '/academics/pbl');
+  await student.getByLabel('Offering').selectOption({ label: 'BCA-OS · Browser Term' });
+  await student.getByLabel('Team project name').fill('Browser Coursework Team');
+  await student.getByLabel('Student name').fill('Browser Lead');
+  await student.getByLabel('Roll number').fill('BCA-001');
+  await student.getByLabel('Section').fill('A1');
+  await student.getByRole('button', { name: 'Submit roster' }).click();
+  await student.getByText('Roster submitted for reconciliation.').waitFor();
+  await coordinator.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await coordinator.getByLabel('Verified handle for Browser Lead').fill(studentHandle);
+  await coordinator.getByRole('button', { name: 'Confirm roster' }).click();
+  await coordinator.getByText('Roster confirmed.', { exact: true }).waitFor();
+  await coordinator.getByLabel('Faculty', { exact: true }).selectOption({ label: 'Browser Mentor' });
+  await coordinator.getByRole('button', { name: 'Assign faculty' }).click();
+  await coordinator.getByText('Faculty assignment saved.').waitFor();
+  await student.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await student.getByLabel('Idea description').fill('Compare operating system scheduling algorithms.');
+  await student.getByRole('button', { name: 'Submit idea' }).click();
+  await student.getByText('Idea submitted.').waitFor();
+  await mentor.getByRole('link', { name: 'Assigned PBL teams' }).click();
+  await mentor.getByLabel('Decision').selectOption('approved');
+  await mentor.getByRole('button', { name: 'Save idea review' }).click();
+  await mentor.getByText('Idea review saved.').waitFor();
+
+  await student.getByRole('button', { name: 'Create on PeerGit' }).click();
+  await student.getByText('Repository request recorded.').waitFor();
+  const cloneURL = student.getByLabel('PeerGit clone URL');
+  for (let tries = 0; tries < 30 && !(await cloneURL.count()); tries++) {
+    await student.getByRole('button', { name: 'Refresh repository' }).click();
+    await new Promise(resolve => setTimeout(resolve, 600));
+  }
+  const remote = new URL(await cloneURL.inputValue(), baseURL);
+  const directAPI = new URL(remote.pathname, process.env.API_ORIGIN);
+  await student.getByRole('button', { name: 'Issue Git credential' }).click();
+  const password = await student.getByLabel('One-time Git password').inputValue();
+  const scratch = mkdtempSync(join(tmpdir(), 'peergit-phase8a-'));
+  assert(resolve(scratch).startsWith(resolve(tmpdir()) + sep));
+  let sha;
+  try {
+    const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : devNull, GIT_TERMINAL_PROMPT: '0' };
+    const git = (...args) => {
+      const env = args[0] === 'push' ? { ...gitEnv, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader',
+        GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from('peergit:' + password).toString('base64') } : gitEnv;
+      return execFileSync('git', args, { cwd: scratch, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env }).trim();
+    };
+    git('init', '-b', 'main', '--template=');
+    writeFileSync(join(scratch, 'README.md'), '# Synthetic coursework\n');
+    git('add', 'README.md');
+    git('-c', 'user.name=Browser Fixture', '-c', 'user.email=git@fixtures.test', 'commit', '-m', 'Checkpoint fixture');
+    sha = git('rev-parse', 'HEAD');
+    git('push', directAPI.toString(), 'main');
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  await student.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await student.getByLabel('Checkpoint', { exact: true }).selectOption('1');
+  await student.getByLabel('Pushed commit SHA').fill(sha);
+  await student.getByRole('button', { name: 'Submit checkpoint' }).click();
+  await student.getByText('Checkpoint receipt recorded.').waitFor();
+  await mentor.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await mentor.getByLabel('Checkpoint feedback').fill('Checkpoint evidence reviewed.');
+  await mentor.getByRole('button', { name: 'Save feedback' }).click();
+  await mentor.getByText('Checkpoint feedback saved.').waitFor();
+  const evidence = new URL((await mentor.getByRole('link', { name: 'Download team audit CSV' }).getAttribute('href')), baseURL);
+  assert.equal((await coordinator.request.get(evidence.toString())).status(), 404, 'coordinator without a mentor assignment cannot download the team audit');
+  assert.equal((await mentor.request.get(evidence.toString())).status(), 200);
+  await coordinator.close();
+  await mentor.close();
+  await admin.close();
+    console.log('Phase 8A college-admin setup, domain configuration, faculty mail, coordinator setup, student roster, and assigned checkpoint review passed');
+}
 
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CI ? {} : { channel: 'msedge' }) });
@@ -163,12 +367,6 @@ const { chromium } = require('playwright');
       },
     }));
     for (const path of [
-      '**/api/v1/me/faculty-verification-requests',
-      '**/api/v1/admin/faculty-verification-requests',
-      '**/api/v1/admin/faculty-profiles',
-      '**/api/v1/admin/mentor-profiles',
-      '**/api/v1/mentors',
-      '**/api/v1/me/mentorship-requests',
       '**/api/v1/academic/terms',
       '**/api/v1/academic/courses',
       '**/api/v1/academic/cohorts',
@@ -181,14 +379,11 @@ const { chromium } = require('playwright');
     ]) {
       await phase6.route(path, route => route.fulfill({ json: { data: { items: [] } } }));
     }
-    await phase6.route('**/api/v1/me/mentor-profile', route => route.fulfill({
-      json: { data: { profile: null } },
-    }));
     await phase6.route('**/api/v1/academic/digest', route => route.fulfill({
       json: {
         data: {
           cadence: 'weekly',
-          summary: { assignments_due: 0, reviews_pending: 0, mentorship_requests: 0 },
+          summary: { assignments_due: 0, reviews_pending: 0 },
         },
       },
     }));
@@ -196,7 +391,7 @@ const { chromium } = require('playwright');
       data: {
         coordinator: false,
         offerings: [{ id: 'offering', course: 'Databases', course_code: 'DBMS', term: 'Term 1', closes_at: '2099-12-01', eligible: true }],
-        teams: [{ id: 'fixture-team', offering_id: 'offering', title: 'Coursework team', confirmed: true, is_leader: true, can_review: false,
+        teams: [{ id: 'fixture-team', offering_id: 'offering', title: 'Coursework team', confirmed: true, is_leader: true, is_member: true, can_review: false,
           faculty_name: 'Fixture instructor', idea: '', idea_state: 'draft', idea_feedback: '', attendance: [], checkpoints: [], members: [] }],
       },
     } }));
@@ -207,12 +402,10 @@ const { chromium } = require('playwright');
       data: { issues: [], pulls: [], members: {}, labels: [] },
     } }));
     for (const [path, title] of [
-      ['/faculty', 'Guide campus research and project work'],
-      ['/mentorship', 'Make a useful connection around a project'],
+      ['/faculty', 'Faculty access'],
       ['/academics', 'Course schedules and assignments'],
       ['/academics/pbl', 'Project-based learning'],
-      ['/programs', 'Run a call from application to outcome'],
-      ['/admin/academic-reviews', 'Review faculty and mentor access'],
+      ['/programs', 'Campus programs and research'],
     ]) {
       await phase6.goto(baseURL + path);
       await phase6.getByRole('heading', { level: 1, name: title }).waitFor();
@@ -228,6 +421,9 @@ const { chromium } = require('playwright');
       await phase6.waitForFunction(
         () => document.documentElement.getAttribute('data-resolved-theme') === 'dark',
       );
+    }
+    for (const retired of ['/mentorship', '/admin/academic-reviews']) {
+      assert.equal((await phase6.goto(baseURL + retired)).status(), 404);
     }
     await phase6.goto(baseURL + '/academics/pbl');
     await phase6.getByLabel('PeerGit clone URL').waitFor();
@@ -250,11 +446,11 @@ const { chromium } = require('playwright');
       ['Open messages', '/messages'],
       ['Open campus feed', '/feed'],
       ['Open academic work', '/academics'],
-      ['Explore mentorship', '/mentorship'],
       ['Browse campus programs', '/programs'],
     ]) {
       assert.equal(await workspace.getByRole('link', { name: label }).getAttribute('href'), path);
     }
+    assert.equal(await workspace.getByRole('link', { name: /mentorship|faculty|review queue/i }).count(), 0);
     assert.equal(await workspace.getByText('Will get implemented in a later phase').count(), 0);
     assert(await workspace.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await workspace.goto(`${baseURL}/preview`);
@@ -937,6 +1133,7 @@ const { chromium } = require('playwright');
     await live.getByText('Campus email verified.').waitFor();
     await live.goto(`${baseURL}/onboarding`);
     await live.getByRole('heading', { name: 'Campus verified' }).waitFor();
+    await runPhase8A(browser, baseURL, live);
     await live.close();
     console.log('Fake GitHub OAuth, worker, Mailpit, link confirmation, and session refresh passed');
   } finally {

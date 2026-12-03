@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { fetchSession, readApiEnvelope } from "@/lib/http";
 
 const root = "/api/v1/academic/pbl";
@@ -10,13 +10,14 @@ const stageNames = ["Idea presentation", "Phase 1", "Phase 2", "Phase 3"];
 type Member = { id: string; name: string; section: string; user_id?: string; roll_number?: string };
 type Checkpoint = { stage: number; sha: string; deadline: string; receipt_at: string; capture_state: string; archive_sha256?: string; feedback: string };
 type Team = {
-  id: string; offering_id: string; title: string; confirmed: boolean; is_leader: boolean; can_review: boolean;
+  id: string; offering_id: string; title: string; confirmed: boolean; is_leader: boolean; can_review: boolean; is_member: boolean;
   faculty_name: string; project_id?: string; idea: string; idea_state: string; idea_feedback: string;
   members: Member[]; attendance: { student_id: string; stage: number; present: boolean }[]; checkpoints: Checkpoint[];
 };
 type Offering = { id: string; course: string; course_code: string; term: string; closes_at: string; eligible: boolean };
-type Workspace = { coordinator: boolean; offerings: Offering[]; teams: Team[] };
-type Choice = { id: string; label?: string; title?: string; name?: string; status?: string };
+type Workspace = { coordinator: boolean; audit_access: boolean; offerings: Offering[]; teams: Team[] };
+type Choice = { id: string; label: string };
+type Catalog = { courses: Choice[]; terms: Choice[]; faculty: Choice[]; cohorts: Choice[] };
 type Repository = { state: string; mode: string; can_provision: boolean; can_git: boolean; clone_url?: string; storage_limit_kib: number; project_id?: string; campus_visible?: boolean };
 type Source = { id: number; installation_id: string; full_name: string };
 type Credential = { username: string; password: string; expires_at: string };
@@ -40,23 +41,27 @@ function Field({ label, name, type = "text", maxLength, required = true, default
 }
 
 function Select({ label, name, items }: { label: string; name: string; items: { id: string; label: string }[] }) {
-  return <label className="grid min-w-0 gap-1 text-sm font-medium">{label}<select name={name} className={field} required defaultValue="">
-    <option value="">Choose {label.toLowerCase()}</option>
-    {items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-  </select></label>;
+  const id = useId();
+  return <div className="grid min-w-0 gap-1 text-sm font-medium">
+    <label htmlFor={id}>{label}</label>
+    <select id={id} name={name} className={field} required defaultValue="">
+      <option value="">Choose {label.toLowerCase()}</option>
+      {items.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select>
+  </div>;
 }
 
 type Action = <T>(path: string, method: string, data?: unknown) => Promise<T>;
 type FormAction = (event: FormEvent<HTMLFormElement>, action: (data: FormData) => Promise<unknown>, message: string) => void;
 
-export function PBLWorkspace() {
+export function PBLWorkspace({ mode = "student" }: { mode?: "student" | "coordinator" | "mentor" | "audit" }) {
   const [data, setData] = useState<Workspace>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [csrf, setCSRF] = useState("");
   const [selected, setSelected] = useState("");
-  const [catalog, setCatalog] = useState<{ courses: Choice[]; terms: Choice[]; faculty: Choice[] }>();
+  const [catalog, setCatalog] = useState<Catalog>();
   const [registrationSize, setRegistrationSize] = useState(1);
 
   async function load() {
@@ -66,9 +71,11 @@ export function PBLWorkspace() {
       const [session, workspace] = await Promise.all([fetchSession().then((res) => readApiEnvelope<{ csrf_token?: string }>(res, "Sign in to continue.")), read<Workspace>(root)]);
       setCSRF(session.data?.csrf_token ?? "");
       setData(workspace);
-      if (workspace.coordinator) {
-        const [courses, terms, faculty] = await Promise.all(["courses", "terms", "faculty"].map((name) => read<{ items: Choice[] }>(`/api/v1/academic/${name}`)));
-        setCatalog({ courses: courses.items.filter((item) => item.status === "active"), terms: terms.items, faculty: faculty.items });
+      if (mode === "coordinator" && !workspace.coordinator) {
+        throw new Error("Verify your authenticator or check your coordinator access, then reload this page.");
+      }
+      if (mode === "coordinator") {
+        setCatalog(await read<Catalog>(root + "/setup"));
       }
     } catch (reason) {
       setData(undefined);
@@ -93,16 +100,17 @@ export function PBLWorkspace() {
       await load();
     }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "The action failed."));
   };
-  const team = data?.teams.find((item) => item.id === selected) ?? data?.teams[0];
+  const audit = mode === "audit" && data?.audit_access === true;
+  const teams = data?.teams.filter((item) => mode === "audit" ? audit : mode === "coordinator" || (mode === "mentor" ? item.can_review : item.is_member || item.is_leader)) ?? [];
+  const team = teams.find((item) => item.id === selected) ?? teams[0];
   const offering = data?.offerings.find((item) => item.id === team?.offering_id);
-  const options = (items: Choice[]) => items.map((item) => ({ id: item.id, label: item.label ?? item.title ?? item.name ?? item.id }));
+  const coordinator = mode === "coordinator" && data?.coordinator === true;
 
   return <main id="main-content" className="mx-auto grid w-full max-w-6xl gap-5 px-4 py-6 sm:px-6">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <a href="/academics" className="text-sm font-medium text-link hover:underline">Courses and academics</a>
-        <h1 className="mt-2 mb-1 font-display text-3xl font-bold">Project-based learning</h1>
-        <p className="m-0 text-sm text-muted">Manage your coursework team, private PeerGit repository, and checkpoint evidence.</p>
+        {mode !== "audit" && <a href={mode === "student" ? "/academics" : "/faculty"} className="text-sm font-medium text-link hover:underline">{mode === "student" ? "Courses and academics" : "Faculty workspace"}</a>}
+        <h1 className="mt-2 mb-1 font-display text-3xl font-bold">{mode === "audit" ? "PBL audit" : mode === "coordinator" ? "PBL coordination" : mode === "mentor" ? "Assigned PBL teams" : "Project-based learning"}</h1>
       </div>
       <button type="button" className={button} onClick={() => void load()} disabled={loading}>Refresh</button>
     </header>
@@ -111,19 +119,20 @@ export function PBLWorkspace() {
     {loading && !data && <p role="status" className="text-sm text-muted">Loading PBL workspace…</p>}
     {data && <>
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        {data.coordinator && catalog && <Panel title="Publish registration">
+        {coordinator && catalog && <CoordinatorSetup catalog={catalog} csrf={csrf} action={action} submit={submit} />}
+        {coordinator && catalog && <Panel title="Publish registration">
           <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => submit(e, (form) => action(root + "/offerings", "POST", {
             course_id: form.get("course_id"), term_id: form.get("term_id"),
             ...Object.fromEntries(["closes_at", "phase_one_due", "phase_two_due", "phase_three_due"].map((key) => [key, new Date(String(form.get(key))).toISOString()])),
           }), "Registrations opened.")}>
-            <Select label="Subject" name="course_id" items={options(catalog.courses)} />
-            <Select label="Term" name="term_id" items={options(catalog.terms)} />
+            <Select label="Subject" name="course_id" items={catalog.courses} />
+            <Select label="Term" name="term_id" items={catalog.terms} />
             {["closes_at", "phase_one_due", "phase_two_due", "phase_three_due"].map((key, index) =>
               <Field key={key} label={["Registration closes", "Phase 1 deadline", "Phase 2 deadline", "Phase 3 deadline"][index]} name={key} type="datetime-local" />)}
             <button className={button} disabled={!csrf}>Publish form</button>
           </form>
         </Panel>}
-        <Panel title="Register a team">
+        {mode === "student" && <Panel title="Register a team">
           <form className="grid gap-3" onSubmit={(e) => submit(e, (form) => action(root + "/offerings/" + form.get("offering") + "/teams", "POST", {
             title: form.get("title"),
             members: Array.from({ length: registrationSize }, (_, index) => ({ name: form.get(`name_${index}`), roll_number: form.get(`roll_${index}`), section: form.get(`section_${index}`) })),
@@ -142,22 +151,60 @@ export function PBLWorkspace() {
               <button className={button} disabled={!csrf}>Submit roster</button>
             </div>
           </form>
-        </Panel>
+        </Panel>}
       </div>
       {team ? <>
         <label className="grid gap-1 text-sm font-medium">Team
           <select className={field} value={team.id} onChange={(e) => setSelected(e.target.value)}>
-            {data.teams.map((item) => <option key={item.id} value={item.id}>{item.title} · {data.offerings.find((o) => o.id === item.offering_id)?.course_code}</option>)}
+            {teams.map((item) => <option key={item.id} value={item.id}>{item.title} · {data.offerings.find((o) => o.id === item.offering_id)?.course_code}</option>)}
           </select>
         </label>
-        <TeamPanel key={team.id} team={team} offering={offering} action={action} submit={submit} coordinator={data.coordinator} faculty={options(catalog?.faculty ?? [])} />
-      </> : <p className="text-sm text-muted">No teams are available to this account yet.</p>}
+        <TeamPanel key={team.id} team={team} offering={offering} action={action} submit={submit} coordinator={coordinator} audit={audit} faculty={catalog?.faculty ?? []} />
+      </> : <p className="text-sm text-muted">{mode === "audit" && !audit ? <>Verify as a campus administrator in <a href="/account/settings" className="text-link underline">Account settings</a>, then refresh this page.</> : "No teams are available to this account yet."}</p>}
     </>}
   </main>;
 }
 
-function TeamPanel({ team, offering, action, submit, coordinator, faculty }: {
-  team: Team; offering?: Offering; action: Action; submit: FormAction; coordinator: boolean; faculty: { id: string; label: string }[];
+function CoordinatorSetup({ catalog, csrf, action, submit }: { catalog: Catalog; csrf: string; action: Action; submit: FormAction }) {
+  return <>
+    <Panel title="Create a PBL course">
+      <form className="grid gap-3" onSubmit={(e) => submit(e, (form) => action(root + "/courses", "POST", Object.fromEntries(form)), "PBL course created.")}>
+        <Field label="Course code" name="code" maxLength={40} />
+        <Field label="Course title" name="title" maxLength={160} />
+        <Field label="Description" name="description" required={false} maxLength={1000} />
+        <button className={button} disabled={!csrf}>Create course</button>
+      </form>
+    </Panel>
+    <Panel title="Set up a term">
+      <form className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => submit(e, (form) => action(root + "/terms", "POST", Object.fromEntries(form)), "Term created.")}>
+        <Field label="Term name" name="label" maxLength={120} />
+        <Field label="Starts on" name="starts_at" type="date" />
+        <Field label="Ends on" name="ends_at" type="date" />
+        <button className={button} disabled={!csrf}>Create term</button>
+      </form>
+    </Panel>
+    <Panel title="Create a PBL cohort">
+      <form className="grid gap-3" onSubmit={(e) => submit(e, (form) => action(root + "/courses/" + form.get("course_id") + "/cohorts", "POST",
+        { term_id: form.get("term_id"), label: form.get("label") }), "Cohort created.")}>
+        <Select label="Course" name="course_id" items={catalog.courses} />
+        <Select label="Term" name="term_id" items={catalog.terms} />
+        <Field label="Cohort name" name="label" maxLength={120} />
+        <button className={button} disabled={!csrf}>Create cohort</button>
+      </form>
+    </Panel>
+    <Panel title="Enroll a verified student">
+      <form className="grid gap-3" onSubmit={(e) => submit(e, (form) => action(root + "/cohorts/" + form.get("cohort_id") + "/enrollments", "POST",
+        { handle: form.get("handle") }), "Student enrolled.")}>
+        <Select label="Cohort" name="cohort_id" items={catalog.cohorts} />
+        <Field label="Student handle" name="handle" maxLength={30} />
+        <button className={button} disabled={!csrf}>Enroll student</button>
+      </form>
+    </Panel>
+  </>;
+}
+
+function TeamPanel({ team, offering, action, submit, coordinator, audit, faculty }: {
+  team: Team; offering?: Offering; action: Action; submit: FormAction; coordinator: boolean; audit: boolean; faculty: { id: string; label: string }[];
 }) {
   const banner = root + "/teams/" + team.id;
   const [roomError, setRoomError] = useState("");
@@ -182,15 +229,15 @@ function TeamPanel({ team, offering, action, submit, coordinator, faculty }: {
       </form>}
       {coordinator && team.confirmed && <form className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end" onSubmit={(e) => submit(e, (form) => action(banner + "/faculty", "PUT", { faculty_id: form.get("faculty") }), "Faculty assignment saved.")}>
         <Select label="Faculty" name="faculty" items={faculty} />
-        <button className={button}>Assign faculty</button>
+        <button className={button}>{team.faculty_name ? "Replace mentor" : "Assign faculty"}</button>
       </form>}
-      {team.confirmed && <div className="flex flex-wrap gap-2">
+      {team.confirmed && (team.can_review || team.is_member) && <div className="flex flex-wrap gap-2">
         <button type="button" className={button} onClick={() => void openRoom("team")}>Open team room</button>
         {team.faculty_name && <button type="button" className={button} onClick={() => void openRoom("faculty")}>Open faculty group</button>}
       </div>}
       {roomError && <p role="alert" className="m-0 text-sm text-danger">{roomError}</p>}
     </Panel>
-    {team.confirmed && <>
+    {team.confirmed && (audit || team.can_review || team.is_member) && <>
       <GitPanel banner={banner} action={action} leader={team.is_leader} />
       <Panel title="Project idea">
         <p className="m-0 text-sm font-medium">{team.idea_state === "revise" ? "Revision requested" : team.idea_state.replaceAll("_", " ")}</p>
@@ -207,7 +254,7 @@ function TeamPanel({ team, offering, action, submit, coordinator, faculty }: {
         </form>}
       </Panel>
       <Panel title="Attendance and checkpoints">
-        {(coordinator || team.can_review) && <a className="w-fit text-sm text-link hover:underline" href={banner + "/audit.csv"}>Download team audit CSV</a>}
+        {(audit || team.can_review) && <a className="w-fit text-sm text-link hover:underline" href={banner + "/audit.csv"}>Download team audit CSV</a>}
         {team.attendance.length > 0 && <ul className="m-0 grid gap-1 pl-5 text-sm">{team.attendance.map((a) => <li key={`${a.student_id}-${a.stage}`}>{team.members.find((m) => m.user_id === a.student_id)?.name} · {stageNames[a.stage]} · {a.present ? "Present" : "Absent"}</li>)}</ul>}
         {team.can_review && <form className="grid gap-2 sm:grid-cols-2" onSubmit={(e) => submit(e, (form) => action(banner + "/attendance", "PUT", {
           student_id: form.get("student"), stage: Number(form.get("stage")), present: form.get("attendance") === "present",

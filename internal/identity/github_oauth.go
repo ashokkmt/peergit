@@ -225,7 +225,7 @@ func (h *Handler) acceptExternalInvitation(ctx context.Context, tokenHash []byte
 	if accountType == "campus" {
 		return nil
 	}
-	if accountType != "external" {
+	if accountType != "external" || kind != "organization_guest" {
 		return errormanager.New(http.StatusForbidden, "invitation_invalid", "this invitation cannot be accepted", nil)
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO external_college_access(college_id,user_id,access_kind) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, collegeID, userID, kind); err != nil {

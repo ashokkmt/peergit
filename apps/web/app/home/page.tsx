@@ -28,12 +28,6 @@ const actionItems = [
     cta: "Open academic work →",
   },
   {
-    title: "Mentorship",
-    description: "Find a verified mentor for a project or manage an invitation-scoped mentor profile.",
-    href: "/mentorship",
-    cta: "Explore mentorship →",
-  },
-  {
     title: "Programs & research",
     description: "Discover campus calls, apply with a project, and follow cohort outcomes.",
     href: "/programs",

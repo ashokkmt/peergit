@@ -493,14 +493,14 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, status int, code,
 }
 func validRole(role string) bool {
 	switch role {
-	case "student", "faculty", "alumni_mentor", "moderator", "campus_admin":
+	case "student", "moderator", "campus_admin":
 		return true
 	}
 	return false
 }
 func validExternal(kind string) bool {
 	switch kind {
-	case "mentor", "organization_guest":
+	case "organization_guest":
 		return true
 	}
 	return false

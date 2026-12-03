@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"html"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"peergit/internal/events"
 	"peergit/internal/github"
 	"peergit/internal/governance"
+	"peergit/internal/identity"
 	"peergit/internal/notification"
 	"peergit/internal/platform/config"
 	"peergit/internal/platform/database"
@@ -83,11 +85,28 @@ func run() error {
 	pblHandlers := repository.PBLJobHandlers(pool, githubClient, cfg.GitHubAppID, githubKey, objectStore, logger,
 		repository.ForgeConfig{URL: cfg.PBLForgeURL, Owner: cfg.PBLForgeOwner, Token: cfg.PBLForgeToken, WebhookURL: cfg.PBLWebhookURL, WebhookSecret: cfg.PBLWebhookSecret})
 	jobHandlers["campus_verification_email"] = campus.DeliveryHandler(pool, cfg.VerificationEmailKey, campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode, Resend: resendSender, SuppressionKey: cfg.VerificationHashKey})
+	staffMail := campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode}
+	jobHandlers[identity.StaffEmailJob] = identity.StaffEmailHandler(pool, cfg.VerificationEmailKey, cfg.AppOrigin, func(ctx context.Context, deliveryID, to, subject, message, link string) error {
+		body := message + "\n\n" + link
+		markup := "<p>" + html.EscapeString(message) + "</p><p><a href=\"" + html.EscapeString(link) + "\">Choose password</a></p>"
+		if resendSender == nil {
+			return campus.SendSMTPNotification(ctx, staffMail, to, subject, body, markup)
+		}
+		var suppressed bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM email_suppressions WHERE recipient_key=$1)`, campus.RecipientKey(cfg.VerificationHashKey, to)).Scan(&suppressed); err != nil {
+			return err
+		}
+		if suppressed {
+			return &jobs.PermanentError{Code: "staff_recipient_suppressed"}
+		}
+		_, err := resendSender.SendNotification(ctx, deliveryID, cfg.SMTPFrom, to, subject, body, markup)
+		return err
+	})
 	notificationMail := notification.Mail{Sender: resendSender, From: cfg.SMTPFrom, AppOrigin: cfg.AppOrigin, SuppressionKey: cfg.VerificationHashKey}
 	jobHandlers["notification_email"] = notification.EmailJobHandler(pool, notificationMail, campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode, SuppressionKey: cfg.VerificationHashKey})
 	jobHandlers["event_submission_verify"] = events.VerifyJob(pool)
 	go func() {
-		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-email", jobHandlers, logger, 2, []string{"campus_verification_email"})
+		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-email", jobHandlers, logger, 2, []string{"campus_verification_email", identity.StaffEmailJob})
 	}()
 	go func() {
 		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-general", jobHandlers, logger, 8, []string{"github_webhook", "github_reconcile", "github_overview"})
@@ -130,6 +149,9 @@ func run() error {
 				logger.ErrorContext(workerCtx, "expired GitHub import cleanup failed", "error", err)
 			}
 			governance.CleanupExpired(workerCtx, pool, logger)
+			if err := identity.CleanupStaffPasswordLinks(workerCtx, pool); err != nil && workerCtx.Err() == nil {
+				logger.ErrorContext(workerCtx, "staff password link cleanup failed", "error", err)
+			}
 			select {
 			case <-workerCtx.Done():
 				results <- nil

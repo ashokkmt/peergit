@@ -100,10 +100,10 @@ func (h *Handler) listCases(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.pool.Query(r.Context(), `SELECT c.id::text,c.source_type,c.source_report_id::text,COALESCE(u.display_name,'Unavailable'),COALESCE(u.handle,''),c.state,COALESCE(c.decision,''),
 		CASE c.source_type WHEN 'project' THEN (SELECT reason FROM project_content_reports pr WHERE pr.id=c.source_report_id)
 		WHEN 'message' THEN (SELECT reason FROM message_reports mr WHERE mr.id=c.source_report_id)
-		ELSE (SELECT reason FROM mentorship_message_reports mr WHERE mr.id=c.source_report_id) END,
+		ELSE 'other' END,
 		CASE c.source_type WHEN 'project' THEN (SELECT details FROM project_content_reports pr WHERE pr.id=c.source_report_id)
 		WHEN 'message' THEN (SELECT details FROM message_reports mr WHERE mr.id=c.source_report_id)
-		ELSE (SELECT details FROM mentorship_message_reports mr WHERE mr.id=c.source_report_id) END,c.created_at::text
+		ELSE 'General mentorship was retired.' END,c.created_at::text
 		FROM moderation_cases c LEFT JOIN users u ON u.id=c.subject_user_id AND u.college_id=c.college_id
 		WHERE c.college_id=$1 ORDER BY CASE c.state WHEN 'open' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,c.created_at,c.id LIMIT 200`, s.CollegeID)
 	if err != nil {
@@ -1131,7 +1131,7 @@ func (h *Handler) executeDeletionRequest(w http.ResponseWriter, r *http.Request)
 		{`UPDATE project_discussions SET body='[removed by account deletion]',status='hidden',edited_at=now(),updated_at=now(),version=version+1 WHERE author_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
 		{`UPDATE project_tasks SET description='[removed by account deletion]',updated_at=now(),version=version+1 WHERE created_by=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
 		{`UPDATE conversation_messages SET body='[removed by account deletion]' WHERE sender_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
-		{`UPDATE mentorship_messages SET body='[removed by account deletion]' WHERE sender_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
+		{`DELETE FROM staff_credentials WHERE user_id=$1 AND NOT platform_admin`, []any{userID}},
 		{`UPDATE projects SET visibility='private',version=version+1,updated_at=now() WHERE created_by=$1 AND college_id=$2 AND visibility='public'`, []any{userID, s.CollegeID}},
 		{`DELETE FROM portfolio_share_grants WHERE user_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
 		{`DELETE FROM portfolio_items WHERE user_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},

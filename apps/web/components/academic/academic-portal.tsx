@@ -5,16 +5,13 @@ import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { readApiEnvelope } from "@/lib/http";
 
-type Section = "faculty" | "mentorship" | "academics" | "programs" | "admin";
+type Section = "faculty" | "academics" | "programs";
 type Item = Record<string, unknown>;
 
 const links = [
-  ["/faculty", "Faculty"],
-  ["/mentorship", "Mentorship"],
   ["/academics", "Courses & PBL"],
   ["/academics/pbl", "PBL teams"],
   ["/programs", "Programs"],
-  ["/admin/academic-reviews", "Review queue"],
 ] as const;
 
 const heading: Record<
@@ -27,12 +24,6 @@ const heading: Record<
     description:
       "Create a course context, open a research call, and leave a reversible endorsement on work you know.",
   },
-  mentorship: {
-    eyebrow: "Scoped mentorship",
-    title: "Make a useful connection around a project",
-    description:
-      "Mentor access is invitation-scoped. A conversation opens only after a project team accepts an engagement.",
-  },
   academics: {
     eyebrow: "Academic contexts",
     title: "Course schedules and assignments",
@@ -41,15 +32,9 @@ const heading: Record<
   },
   programs: {
     eyebrow: "Programs & research",
-    title: "Run a call from application to outcome",
+    title: "Campus programs and research",
     description:
-      "Reviewers are assigned by faculty, conflicts are checked, and accepted applications can become a program cohort.",
-  },
-  admin: {
-    eyebrow: "Institution administration",
-    title: "Review faculty and mentor access",
-    description:
-      "Approve access with current campus authority and revoke active scopes when an affiliation changes.",
+      "Explore campus calls, apply with a project, and follow cohort outcomes.",
   },
 };
 
@@ -210,7 +195,7 @@ function Panel({
   );
 }
 
-export function AcademicPortal({ section }: { section: Section }) {
+export function AcademicPortal({ section, staff = false }: { section: Section; staff?: boolean }) {
   const [data, setData] = useState<Record<string, unknown>>({});
   const [status, setStatus] = useState("Loading your campus workspace…");
   const [busy, setBusy] = useState(false);
@@ -219,7 +204,6 @@ export function AcademicPortal({ section }: { section: Section }) {
   const [exportID, setExportID] = useState("");
   const [exportType, setExportType] = useState<"call" | "cohort">("call");
   const [userID, setUserID] = useState("");
-  const [isAdmin, setIsAdmin] = useState(false);
 
   async function get(path: string) {
     const response = await fetch(`/api/v1${path}`, { cache: "no-store" });
@@ -236,7 +220,6 @@ export function AcademicPortal({ section }: { section: Section }) {
     try {
       const endpoints: Record<Section, string[]> = {
         faculty: [
-          "/me/faculty-verification-requests",
           "/academic/courses",
           "/academic/terms",
           "/academic/cohorts",
@@ -245,30 +228,18 @@ export function AcademicPortal({ section }: { section: Section }) {
           "/academic/projects",
           "/academic/digest",
         ],
-        mentorship: [
-          "/me/mentor-profile",
-          "/mentors",
-          "/me/mentorship-requests",
-          "/projects",
-        ],
         academics: [
           "/academic/terms",
           "/academic/courses",
           "/academic/cohorts",
           "/academic/assignments",
-          "/academic/faculty",
           "/academic/projects",
         ],
         programs: [
           "/academic/calls",
           "/academic/program-cohorts",
-          "/academic/faculty",
+          ...(staff ? ["/academic/faculty"] : []),
           "/academic/projects",
-        ],
-        admin: [
-          "/admin/faculty-verification-requests",
-          "/admin/faculty-profiles",
-          "/admin/mentor-profiles",
         ],
       };
       const [session, ...results] = await Promise.allSettled([
@@ -276,9 +247,8 @@ export function AcademicPortal({ section }: { section: Section }) {
         ...endpoints[section].map((path) => get(path)),
       ]);
       if (session.status === "fulfilled" && session.value && typeof session.value === "object") {
-        const user = (session.value as { user?: { id?: string; campus_admin?: boolean } }).user;
+        const user = (session.value as { user?: { id?: string } }).user;
         setUserID(user?.id ?? "");
-        setIsAdmin(user?.campus_admin === true);
       }
       const next: Record<string, unknown> = {};
       results.forEach((result, index) => {
@@ -302,7 +272,7 @@ export function AcademicPortal({ section }: { section: Section }) {
 
   useEffect(() => {
     void load();
-  }, [section]);
+  }, [section, staff]);
 
   async function submit(event: FormEvent<HTMLFormElement>, path: string, method = "POST") {
     event.preventDefault();
@@ -416,24 +386,16 @@ export function AcademicPortal({ section }: { section: Section }) {
   const programCohorts = rows(data["/academic/program-cohorts"]);
   const assignments = rows(data["/academic/assignments"]);
   const calls = rows(data["/academic/calls"]);
-  const mentors = rows(data["/mentors"]);
-  const requests = rows(data["/me/mentorship-requests"]);
-  const facultyRequests = rows(data["/me/faculty-verification-requests"]);
-  const facultyQueue = rows(data["/admin/faculty-verification-requests"]);
-  const facultyProfiles = rows(data["/admin/faculty-profiles"]);
-  const mentorQueue = rows(data["/admin/mentor-profiles"]);
   const digest = data["/academic/digest"] as
     | {
         cadence?: string;
         summary?: {
           assignments_due?: number;
           reviews_pending?: number;
-          mentorship_requests?: number;
         };
       }
     | undefined;
-  const canTeach =
-    isAdmin || facultyDirectory.some((faculty) => text(faculty, "id") === userID);
+  const canTeach = staff;
 
   return (
     <>
@@ -443,7 +405,7 @@ export function AcademicPortal({ section }: { section: Section }) {
       >
         Skip to content
       </a>
-      <SiteHeader workspace />
+      {!staff && <SiteHeader workspace />}
       <main
         id="main-content"
         className="mx-auto flex w-[min(1240px,calc(100%-32px))] flex-1 flex-col gap-6 py-8 md:w-[min(1240px,calc(100%-64px))] md:py-10"
@@ -465,16 +427,16 @@ export function AcademicPortal({ section }: { section: Section }) {
           </Button>
         </header>
 
-        <nav
+        {!staff && <nav
           className="flex items-center gap-1 overflow-x-auto border-b border-hairline [-webkit-overflow-scrolling:touch]"
-          aria-label="Faculty and academic sections"
+          aria-label="Academic sections"
         >
           {links.map(([href, label]) => (
             <a
               key={href}
               href={href}
               aria-current={
-                href === (section === "admin" ? "/admin/academic-reviews" : `/${section}`)
+                href === `/${section}`
                   ? "page"
                   : undefined
               }
@@ -483,7 +445,7 @@ export function AcademicPortal({ section }: { section: Section }) {
               {label}
             </a>
           ))}
-        </nav>
+        </nav>}
 
         {error && (
           <div
@@ -518,50 +480,6 @@ export function AcademicPortal({ section }: { section: Section }) {
         {section === "faculty" && (
           <div className="grid items-start gap-5 lg:grid-cols-2">
             <div className="grid gap-5">
-              <Panel
-                title="Faculty affiliation"
-                description="Campus administrators verify faculty access. Decisions are recorded against your campus account."
-              >
-                <form
-                  className="grid gap-3"
-                  onSubmit={(event) => void submit(event, "/me/faculty-verification-requests")}
-                >
-                  <Field
-                    name="title"
-                    label="Academic title"
-                    placeholder="Assistant Professor, Computer Science"
-                    required
-                    maxLength={120}
-                  />
-                  <Field
-                    name="department_id"
-                    label="Department organization ID"
-                    placeholder="Optional department UUID"
-                  />
-                  <TextField
-                    name="affiliation_note"
-                    label="Affiliation details"
-                    placeholder="Describe your role and institutional affiliation."
-                    required
-                    minLength={8}
-                    maxLength={2000}
-                  />
-                  <div>
-                    <Button disabled={busy}>Request verification</Button>
-                  </div>
-                </form>
-                <ItemList
-                  items={facultyRequests}
-                  empty="No affiliation request yet."
-                  render={(item) => (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <strong>{text(item, "title")}</strong>
-                      <State value={text(item, "state")} />
-                    </div>
-                  )}
-                />
-              </Panel>
-
               <Panel
                 title="Endorse supervised project work"
                 description="Endorse a project you supervise through a linked assignment, or a project you are a member of. Endorsements are reversible."
@@ -625,9 +543,9 @@ export function AcademicPortal({ section }: { section: Section }) {
 
               <Panel
                 title="Academic digest"
-                description="A seven-day descriptive summary of work due, assigned reviews, and requests. Message text is never included."
+                description="A seven-day summary of work due and assigned reviews."
               >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-hairline bg-canvas p-3.5">
                     <span className="block text-xs font-medium text-muted">Assignments due</span>
                     <strong className="mt-1 block font-display text-2xl font-semibold tabular-nums">
@@ -638,12 +556,6 @@ export function AcademicPortal({ section }: { section: Section }) {
                     <span className="block text-xs font-medium text-muted">Reviews pending</span>
                     <strong className="mt-1 block font-display text-2xl font-semibold tabular-nums">
                       {digest?.summary?.reviews_pending ?? 0}
-                    </strong>
-                  </div>
-                  <div className="rounded-xl border border-hairline bg-canvas p-3.5">
-                    <span className="block text-xs font-medium text-muted">Mentorship requests</span>
-                    <strong className="mt-1 block font-display text-2xl font-semibold tabular-nums">
-                      {digest?.summary?.mentorship_requests ?? 0}
                     </strong>
                   </div>
                 </div>
@@ -851,100 +763,6 @@ export function AcademicPortal({ section }: { section: Section }) {
           </div>
         )}
 
-        {section === "mentorship" && (
-          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-            <div className="grid gap-5">
-              <Panel
-                title="Mentor profile"
-                description="External mentors use the college scope from their invitation; they do not become campus members."
-              >
-                <form
-                  className="grid gap-3"
-                  onSubmit={(event) => void submit(event, "/me/mentor-profile", "PUT")}
-                >
-                  <TextField
-                    name="bio"
-                    label="Mentoring approach"
-                    placeholder="How you can help project teams."
-                    maxLength={2000}
-                  />
-                  <Field
-                    name="expertise"
-                    label="Expertise (comma-separated)"
-                    placeholder="web, embedded systems, research methods"
-                  />
-                  <Field
-                    name="capacity"
-                    label="Active engagement capacity (1–10)"
-                    type="number"
-                    min={1}
-                    max={10}
-                    defaultValue={1}
-                    required
-                  />
-                  <div>
-                    <Button disabled={busy}>Save mentor profile</Button>
-                  </div>
-                </form>
-              </Panel>
-
-              <Panel
-                title="Your invitation-scoped project list"
-                description="Private project source stays with its members; mentors receive only the accepted engagement context."
-              >
-                <ItemList
-                  items={projects}
-                  empty="No projects are available in your account."
-                  render={(project) => (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <a
-                        className="font-semibold text-on-surface no-underline hover:text-link hover:underline"
-                        href={`/projects/${encodeURIComponent(text(project, "id"))}`}
-                      >
-                        {text(project, "title") || text(project, "name")}
-                      </a>
-                      <span className="font-mono text-xs text-muted">{text(project, "id")}</span>
-                    </div>
-                  )}
-                />
-              </Panel>
-            </div>
-
-            <div className="grid gap-5">
-              <Panel
-                title="Mentorship requests"
-                description="Accept or decline incoming requests, open active mentorship chats, or close completed engagements."
-              >
-                <ItemList
-                  items={requests}
-                  empty="No mentorship requests in this tenant scope."
-                  render={(item) => (
-                    <MentorshipRequest item={item} busy={busy} onAction={action} />
-                  )}
-                />
-              </Panel>
-
-              <Panel
-                title="Verified mentors"
-                description="Requests are tied to a project you are a member of. Accepting opens a scoped conversation until ended or revoked."
-              >
-                <ItemList
-                  items={mentors}
-                  empty="No verified mentors are listed for this campus yet."
-                  render={(mentor) => (
-                    <MentorCard
-                      mentor={mentor}
-                      projects={projects}
-                      busy={busy}
-                      onSubmit={submit}
-                    />
-                  )}
-                />
-              </Panel>
-            </div>
-          </div>
-        )}
-
         {section === "academics" && (
           <div className="grid items-start gap-5 lg:grid-cols-2">
             <div className="grid gap-5">
@@ -1141,7 +959,7 @@ export function AcademicPortal({ section }: { section: Section }) {
                     call={call}
                     projects={projects}
                     busy={busy}
-                    canReview={call.can_review === true}
+                    canReview={staff && call.can_review === true}
                     onSubmit={submit}
                   />
                 )}
@@ -1371,190 +1189,8 @@ export function AcademicPortal({ section }: { section: Section }) {
           </div>
         )}
 
-        {section === "admin" && (
-          <div className="grid items-start gap-5 lg:grid-cols-2">
-            <Panel
-              title="Faculty verification queue"
-              description="Verify institutional affiliation before granting faculty controls."
-            >
-              <ItemList
-                items={facultyQueue}
-                empty="No faculty requests need review."
-                render={(item) => (
-                  <article className="grid gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <strong>
-                        {text(item, "name")} · {text(item, "title")}
-                      </strong>
-                      <State value={text(item, "state") || "pending"} />
-                    </div>
-                    <span className="text-muted">
-                      {text(item, "department")} · {text(item, "email")}
-                    </span>
-                    <p className="m-0">{text(item, "affiliation_note")}</p>
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          void action(
-                            `/admin/faculty-verification-requests/${text(item, "id")}/decision`,
-                            {
-                              decision: "approved",
-                              reason: "Affiliation verified by campus administrator.",
-                            },
-                          )
-                        }
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void action(
-                            `/admin/faculty-verification-requests/${text(item, "id")}/decision`,
-                            {
-                              decision: "rejected",
-                              reason:
-                                "Please provide current institutional affiliation evidence.",
-                            },
-                          )
-                        }
-                      >
-                        Reject
-                      </Button>
-                    </div>
-                  </article>
-                )}
-              />
-            </Panel>
-
-            <Panel
-              title="Faculty access"
-              description="Suspend faculty access temporarily or revoke it when an affiliation ends. Restoring access records a new campus role grant."
-            >
-              <ItemList
-                items={facultyProfiles}
-                empty="No faculty profiles are registered for this campus."
-                render={(item) => (
-                  <article className="grid gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <strong>
-                        {text(item, "name")} · {text(item, "title")}
-                      </strong>
-                      <State value={text(item, "status")} />
-                    </div>
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {text(item, "status") !== "suspended" && (
-                        <Button
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            void action(`/admin/faculty/${text(item, "user_id")}/status`, {
-                              status: "suspended",
-                            })
-                          }
-                        >
-                          Suspend
-                        </Button>
-                      )}
-                      {text(item, "status") !== "active" && (
-                        <Button
-                          disabled={busy}
-                          onClick={() =>
-                            void action(`/admin/faculty/${text(item, "user_id")}/status`, {
-                              status: "active",
-                            })
-                          }
-                        >
-                          Restore access
-                        </Button>
-                      )}
-                      {text(item, "status") !== "revoked" && (
-                        <Button
-                          variant="danger"
-                          disabled={busy}
-                          onClick={() =>
-                            void action(`/admin/faculty/${text(item, "user_id")}/status`, {
-                              status: "revoked",
-                            })
-                          }
-                        >
-                          Revoke
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                )}
-              />
-            </Panel>
-
-            <Panel
-              title="Mentor access review"
-              description="External invitations grant only mentor access for this campus. Revoking a profile closes active mentorship engagements."
-              className="lg:col-span-2"
-            >
-              <ItemList
-                items={mentorQueue}
-                empty="No mentor profiles need review."
-                render={(item) => (
-                  <article className="grid gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <strong>{text(item, "name")}</strong>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <State value={text(item, "status")} />
-                        <span className="text-xs text-muted">
-                          capacity {String(item.capacity ?? "—")}
-                        </span>
-                      </div>
-                    </div>
-                    <span className="text-xs text-muted">{text(item, "email")}</span>
-                    <p className="m-0">{text(item, "bio")}</p>
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      <Button
-                        disabled={
-                          busy ||
-                          (item.external_grant_active !== true && item.campus_member !== true)
-                        }
-                        onClick={() =>
-                          void action(`/admin/mentor-profiles/${text(item, "id")}/decision`, {
-                            decision: "approved",
-                          })
-                        }
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void action(`/admin/mentor-profiles/${text(item, "id")}/decision`, {
-                            decision: "suspended",
-                          })
-                        }
-                      >
-                        Suspend
-                      </Button>
-                      <Button
-                        variant="danger"
-                        disabled={busy}
-                        onClick={() =>
-                          void action(`/admin/mentor-profiles/${text(item, "id")}/decision`, {
-                            decision: "revoked",
-                          })
-                        }
-                      >
-                        Revoke
-                      </Button>
-                    </div>
-                  </article>
-                )}
-              />
-            </Panel>
-          </div>
-        )}
       </main>
-      <SiteFooter />
+      {!staff && <SiteFooter />}
     </>
   );
 }
@@ -1597,131 +1233,6 @@ function ItemList({
         </li>
       ))}
     </ul>
-  );
-}
-
-function MentorCard({
-  mentor,
-  projects,
-  busy,
-  onSubmit,
-}: {
-  mentor: Item;
-  projects: Item[];
-  busy: boolean;
-  onSubmit: (event: FormEvent<HTMLFormElement>, path: string) => void;
-}) {
-  return (
-    <article className="grid gap-3 rounded-xl border border-hairline bg-canvas p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong className="text-sm">{text(mentor, "name")}</strong>
-        <State value={`${String(mentor.active_engagements ?? 0)}/${String(mentor.capacity ?? 1)} active`} />
-      </div>
-      {text(mentor, "bio") && (
-        <p className="m-0 text-[13px] leading-5 text-muted">{text(mentor, "bio")}</p>
-      )}
-      {Array.isArray(mentor.expertise) && (mentor.expertise as string[]).length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {(mentor.expertise as string[]).map((tag) => (
-            <span
-              key={tag}
-              className="inline-flex items-center rounded border border-hairline bg-surface px-2 py-0.5 text-xs font-medium text-on-surface"
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-      )}
-      <form
-        className="grid gap-2.5 border-t border-hairline pt-3"
-        onSubmit={(event) => void onSubmit(event, "/projects/PROJECT_ID/mentorship-requests")}
-      >
-        <SelectField
-          name="project_id"
-          label="Project"
-          options={projects.map((project) => ({
-            value: text(project, "id"),
-            label: text(project, "title") || text(project, "name"),
-          }))}
-        />
-        <TextField
-          name="learning_goal"
-          label="What would you like help with?"
-          minLength={10}
-          maxLength={2000}
-          required
-        />
-        <input name="mentor_id" type="hidden" value={text(mentor, "id")} readOnly />
-        <div>
-          <Button disabled={busy}>Request mentorship</Button>
-        </div>
-      </form>
-    </article>
-  );
-}
-
-function MentorshipRequest({
-  item,
-  busy,
-  onAction,
-}: {
-  item: Item;
-  busy: boolean;
-  onAction: (path: string, body: Record<string, string>) => void;
-}) {
-  const id = text(item, "id");
-  const state = text(item, "state");
-  return (
-    <article className="grid gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong>{text(item, "project")}</strong>
-        <State value={state} />
-      </div>
-      <p className="m-0 text-muted">{text(item, "learning_goal")}</p>
-      {state === "requested" && item.is_requester !== true && (
-        <div className="flex flex-wrap gap-2 pt-1">
-          <Button
-            disabled={busy}
-            onClick={() =>
-              void onAction(`/mentorship-requests/${id}/decision`, {
-                decision: "accepted",
-                ends_at: new Date(Date.now() + 90 * 86400000).toISOString(),
-              })
-            }
-          >
-            Accept for 90 days
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() =>
-              void onAction(`/mentorship-requests/${id}/decision`, {
-                decision: "declined",
-              })
-            }
-          >
-            Decline
-          </Button>
-        </div>
-      )}
-      {state === "accepted" && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <a
-            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-primary bg-primary px-3.5 py-2 text-[13px] font-semibold text-on-primary no-underline hover:opacity-90"
-            href={`/mentorship/${text(item, "conversation_id")}`}
-          >
-            Open scoped conversation
-          </a>
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={() => void onAction(`/mentorship-requests/${id}/end`, {})}
-          >
-            End engagement
-          </Button>
-        </div>
-      )}
-    </article>
   );
 }
 

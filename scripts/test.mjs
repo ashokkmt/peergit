@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -13,7 +13,7 @@ const npmCLI = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'np
 const composeFile = 'deploy/compose/local.yml';
 const compose = ['compose', '-p', 'peergit-test-' + process.pid, '-f', composeFile, '--profile', 'pbl'];
 const localDatabase = 'postgres://peergit:local-development-only@127.0.0.1:5432/peergit?sslmode=disable';
-const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase };
+const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase, VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy' };
 const temporary = mkdtempSync(join(tmpdir(), 'peergit-test-'));
 const webLogPath = join(temporary, 'web.log');
 const apiLogPath = join(temporary, 'api.log');
@@ -182,6 +182,15 @@ function testApplicationEnv() {
     SMTP_HOST: '127.0.0.1:1025',
     SMTP_FROM: 'PeerGit Test <noreply@localhost>',
     SMTP_TLS_MODE: 'none',
+    PBL_FORGE_URL: env.TEST_PBL_FORGE_URL,
+    PBL_FORGE_OWNER: env.TEST_PBL_FORGE_OWNER,
+    PBL_FORGE_TOKEN: env.TEST_PBL_FORGE_TOKEN,
+    PBL_WEBHOOK_URL: 'http://host.docker.internal:8080/api/v1/pbl/forgejo/webhooks',
+    PBL_WEBHOOK_SECRET: 'synthetic-browser-pbl-webhook-secret',
+    OBJECT_ENDPOINT: 'http://127.0.0.1:8333',
+    OBJECT_BUCKET: 'peergit-local',
+    OBJECT_ACCESS_KEY: 'local-object-access',
+    OBJECT_SECRET_KEY: 'local-object-secret',
   };
 }
 
@@ -224,6 +233,7 @@ function assertTestPortFree(url) {
 async function startTestAPIAndWorker() {
   assertTestPortFree('http://127.0.0.1:8080/healthz');
   await run('docker', [...compose, 'exec', '-T', 'postgres', 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'peergit', '-d', 'peergit', '-c', "INSERT INTO colleges(slug,name) VALUES('local-campus','Local Test Campus') ON CONFLICT(slug) DO NOTHING; INSERT INTO college_domains(college_id,domain,verified_at) SELECT id,'local.edu',now() FROM colleges WHERE slug='local-campus' ON CONFLICT(college_id,domain) DO UPDATE SET verified_at=COALESCE(college_domains.verified_at,EXCLUDED.verified_at);"]);
+  await run('go', ['run', './cmd/admin', 'bootstrap', '--college', 'local-campus', '--email', 'college-admin@fixtures.test']);
   await run('go', ['build', '-o', apiBinary, './cmd/api']);
   await run('go', ['build', '-o', workerBinary, './cmd/worker']);
   const childEnv = testApplicationEnv();

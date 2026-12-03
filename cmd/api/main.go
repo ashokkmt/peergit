@@ -70,7 +70,7 @@ func run() error {
 		GitHubClientID: cfg.GitHubClientID, GitHubClientSecret: cfg.GitHubClientSecret, GitHubRedirectURL: cfg.GitHubRedirectURL,
 		GitHubAuthorizeURL: cfg.GitHubAuthorizeURL, GitHubTokenURL: cfg.GitHubTokenURL, GitHubAPIURL: cfg.GitHubAPIURL,
 		AppOrigin: cfg.AppOrigin, CookieSecure: cfg.CookieSecure,
-		SessionHashKey: cfg.SessionHashKey, MFAEncryptionKey: cfg.MFAEncryptionKey,
+		SessionHashKey: cfg.SessionHashKey, MFAEncryptionKey: cfg.MFAEncryptionKey, StaffEmailKey: cfg.VerificationEmailKey,
 	}, logger, errorManager)
 	campusHandler := campus.NewHandler(pool, identityHandler, cfg.AppOrigin, errorManager, cfg.VerificationHashKey, cfg.VerificationEmailKey)
 	var objectStore *storage.Store

@@ -13,10 +13,18 @@ func TestTenantAdminInputValidation(t *testing.T) {
 			t.Errorf("invalid slug %q accepted", slug)
 		}
 	}
-	for _, role := range []string{"student", "faculty", "alumni_mentor", "moderator", "campus_admin"} {
+	for _, role := range []string{"student", "moderator", "campus_admin"} {
 		if !validRole(role) {
 			t.Errorf("role %q rejected", role)
 		}
+	}
+	for _, role := range []string{"faculty", "alumni_mentor", "pbl_coordinator"} {
+		if validRole(role) {
+			t.Errorf("campus administration accepted staff role %q", role)
+		}
+	}
+	if validExternal("mentor") {
+		t.Fatal("general mentor invitations must be unavailable")
 	}
 	if validExternal("campus_admin") || validOrganization("campus_admin") {
 		t.Fatal("a campus role was accepted in an unrelated scope")
