@@ -56,7 +56,7 @@ func (h *Handler) pblRepository(w http.ResponseWriter, r *http.Request) {
 			m.user_id IS NOT NULL,t.leader_id=$3,COALESCE(p.visibility='campus',false) FROM pbl_teams t
 		LEFT JOIN pbl_provisions n ON n.team_id=t.id LEFT JOIN jobs j ON n.job_id=j.id
 		LEFT JOIN projects p ON p.id=t.project_id AND p.college_id=t.college_id
-		LEFT JOIN pbl_active_team_members m ON m.team_id=t.id AND m.user_id=$3
+		LEFT JOIN pbl_repository_members m ON m.team_id=t.id AND m.user_id=$3
 		WHERE t.id=$1 AND t.college_id=$2 AND (m.user_id IS NOT NULL
 			OR EXISTS(SELECT 1 FROM pbl_active_faculty f WHERE f.team_id=t.id AND f.user_id=$3) OR $4)`,
 		team, s.CollegeID, s.UserID, s.CampusAdmin && s.MFAFresh).Scan(&p, &state, &mode, &isMember, &leader, &campusVisible)
@@ -178,10 +178,10 @@ func (h *Handler) requestPBLRepository(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) reservePBLRepository(ctx context.Context, tx pgx.Tx, s identity.Session, team string, in importRepositoryRequest) (string, string, error) {
 	var p, title string
 	err := tx.QueryRow(ctx, `SELECT COALESCE(t.project_id::text,''),t.title FROM pbl_teams t
-		JOIN pbl_active_team_members m ON m.team_id=t.id AND m.user_id=$3
+		JOIN pbl_repository_members m ON m.team_id=t.id AND m.user_id=$3
 		WHERE t.id=$1 AND t.college_id=$2 AND t.leader_id=$3 FOR UPDATE OF t`, team, s.CollegeID, s.UserID).Scan(&p, &title)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", errormanager.New(404, "pbl_team_unavailable", "only a confirmed team leader may provision Git", nil)
+		return "", "", errormanager.New(404, "pbl_team_unavailable", "only the eligible team leader may provision Git", nil)
 	}
 	if err != nil {
 		return "", "", err
@@ -249,7 +249,7 @@ func (h *Handler) reservePBLRepository(ctx context.Context, tx pgx.Tx, s identit
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role)
 			SELECT $1,$2,user_id,CASE WHEN user_id=$3 THEN 'owner' ELSE 'member' END
-			FROM pbl_active_team_members WHERE team_id=$4 AND college_id=$1`, s.CollegeID, p, s.UserID, team); err != nil {
+			FROM pbl_repository_members WHERE team_id=$4 AND college_id=$1`, s.CollegeID, p, s.UserID, team); err != nil {
 			return "", "", err
 		}
 	}
@@ -324,7 +324,7 @@ func (h *Handler) completePBLCopy(ctx context.Context, s identity.Session, state
 	var team string
 	err = tx.QueryRow(ctx, `UPDATE pbl_provisions n SET source_full_name=$7 WHERE n.project_id=$1 AND n.college_id=$2 AND n.leader_id=$3
 		AND n.source_installation_id=$4 AND n.source_repository_id=$5 AND n.state IN ('awaiting_authorization','queued')
-		AND EXISTS(SELECT 1 FROM pbl_active_team_members m WHERE m.team_id=n.team_id AND m.user_id=$3)
+		AND EXISTS(SELECT 1 FROM pbl_repository_members m WHERE m.team_id=n.team_id AND m.user_id=$3)
 		AND EXISTS(SELECT 1 FROM github_installation_user_grants g JOIN github_installations i ON i.id=g.installation_id
 			WHERE g.installation_id=$4 AND g.user_id=$3 AND g.college_id=$2 AND g.revoked_at IS NULL AND i.external_installation_id=$6 AND i.status='active')
 		RETURNING team_id::text`, state.ProjectID, s.CollegeID, s.UserID, state.InstallationID, *state.ExternalRepositoryID, externalInstall, fullName).Scan(&team)
@@ -365,7 +365,7 @@ func (h *Handler) issuePBLCredential(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	var leader string
 	err = tx.QueryRow(ctx, `SELECT t.leader_id::text FROM pbl_teams t JOIN pbl_provisions n ON n.team_id=t.id AND n.state='ready'
-		JOIN pbl_active_team_members m ON m.team_id=t.id AND m.user_id=$3
+		JOIN pbl_repository_members m ON m.team_id=t.id AND m.user_id=$3
 		WHERE t.id=$1 AND t.college_id=$2 FOR UPDATE OF t`, team, s.CollegeID, s.UserID).Scan(&leader)
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.fail(w, r, 404, "pbl_git_unavailable", "this PBL repository is unavailable", nil)

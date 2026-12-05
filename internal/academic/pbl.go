@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 func (h *Handler) registerPBL(api chi.Router) {
 	api.Get("/academic/pbl", h.pblWorkspace)
 	api.Get("/academic/pbl/setup", h.pblSetupCatalog)
+	api.Get("/academic/pbl/registrations", h.pblRegistrations)
 	api.Get("/academic/pbl/teams/{team}/audit.csv", h.exportPBLAudit)
 	write := api.With(h.auth.RequireCSRF)
 	write.Post("/academic/pbl/courses", h.createCourseFor(true))
@@ -28,8 +30,9 @@ func (h *Handler) registerPBL(api chi.Router) {
 	write.Post("/academic/pbl/courses/{id}/cohorts", h.createCohortFor(true))
 	write.Post("/academic/pbl/cohorts/{id}/enrollments", h.enrollStudentFor(true))
 	write.Post("/academic/pbl/offerings", h.publishPBLOffering)
+	write.Put("/academic/pbl/offerings/{offering}/audience", h.updatePBLOfferingAudience)
 	write.Post("/academic/pbl/offerings/{offering}/teams", h.registerPBLTeam)
-	write.Put("/academic/pbl/teams/{team}/roster", h.confirmPBLRoster)
+	write.Put("/academic/pbl/teams/{team}/confirm", h.confirmPBLRegistration)
 	write.Put("/academic/pbl/teams/{team}/faculty", h.assignPBLFaculty)
 	write.Post("/academic/pbl/teams/{team}/idea", h.submitPBLIdea)
 	write.Put("/academic/pbl/teams/{team}/idea", h.reviewPBLIdea)
@@ -89,6 +92,93 @@ func (h *Handler) pblSetupCatalog(w http.ResponseWriter, r *http.Request) {
 	_ = response.OK(w, data)
 }
 
+func (h *Handler) pblRegistrations(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.coordinator(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	course, term, search := q.Get("course_id"), q.Get("term_id"), strings.TrimSpace(q.Get("q"))
+	if (course != "" && !pblID(course)) || (term != "" && !pblID(term)) || len(search) > 100 {
+		h.fail(w, r, 400, "pbl_filter_invalid", "check the registration filters", nil)
+		return
+	}
+	parseFilter := func(key string, max int) (int16, error) {
+		value := q.Get(key)
+		if value == "" {
+			return 0, nil
+		}
+		n, err := strconv.ParseInt(value, 10, 16)
+		if err != nil || n < 1 || n > int64(max) {
+			return 0, errors.New("invalid filter")
+		}
+		return int16(n), nil
+	}
+	year, err := parseFilter("year", 12)
+	if err != nil {
+		h.fail(w, r, 400, "pbl_filter_invalid", "check the academic year filter", nil)
+		return
+	}
+	semester, err := parseFilter("semester", 24)
+	if err != nil {
+		h.fail(w, r, 400, "pbl_filter_invalid", "check the semester filter", nil)
+		return
+	}
+	limit, offset := int64(50), int64(0)
+	if raw := q.Get("limit"); raw != "" {
+		if n, e := strconv.ParseInt(raw, 10, 32); e == nil && n >= 1 && n <= 100 {
+			limit = n
+		} else {
+			h.fail(w, r, 400, "pbl_filter_invalid", "check the page size", nil)
+			return
+		}
+	}
+	if raw := q.Get("offset"); raw != "" {
+		if n, e := strconv.ParseInt(raw, 10, 32); e == nil && n >= 0 {
+			offset = n
+		} else {
+			h.fail(w, r, 400, "pbl_filter_invalid", "check the page", nil)
+			return
+		}
+	}
+	var total int
+	err = h.pool.QueryRow(r.Context(), `SELECT count(*) FROM pbl_teams t
+		JOIN pbl_offerings o ON o.id=t.offering_id AND o.college_id=t.college_id
+		JOIN academic_courses c ON c.id=o.course_id AND c.college_id=o.college_id
+		JOIN academic_terms tr ON tr.id=o.term_id AND tr.college_id=o.college_id
+		WHERE t.college_id=$1 AND ($2='' OR c.id::text=$2) AND ($3='' OR tr.id::text=$3)
+		AND ($4=0 OR o.eligible_academic_year=$4) AND ($5=0 OR o.eligible_semester=$5)
+		AND ($6='' OR EXISTS(SELECT 1 FROM pbl_team_members m WHERE m.team_id=t.id
+			AND (position(lower($6) in lower(m.student_name))>0 OR position(lower($6) in lower(m.roll_number))>0)))`,
+		s.CollegeID, course, term, year, semester, search).Scan(&total)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	var items json.RawMessage
+	err = h.pool.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(item ORDER BY submitted_at DESC,team_id),'[]'::jsonb) FROM (
+		SELECT t.id::text AS team_id,t.title,t.confirmed_at IS NOT NULL AS confirmed,t.created_at AS submitted_at,
+			c.id::text AS course_id,c.course_code,c.title AS course,tr.id::text AS term_id,tr.label AS term,
+			o.eligible_course_of_study,o.eligible_academic_year,o.eligible_semester,
+			COALESCE((SELECT jsonb_agg(jsonb_build_object('name',m.student_name,'roll_number',m.roll_number,'section',m.section)
+				ORDER BY m.id) FROM pbl_team_members m WHERE m.team_id=t.id),'[]'::jsonb) AS members
+		FROM pbl_teams t JOIN pbl_offerings o ON o.id=t.offering_id AND o.college_id=t.college_id
+		JOIN academic_courses c ON c.id=o.course_id AND c.college_id=o.college_id
+		JOIN academic_terms tr ON tr.id=o.term_id AND tr.college_id=o.college_id
+		WHERE t.college_id=$1 AND ($2='' OR c.id::text=$2) AND ($3='' OR tr.id::text=$3)
+		AND ($4=0 OR o.eligible_academic_year=$4) AND ($5=0 OR o.eligible_semester=$5)
+		AND ($6='' OR EXISTS(SELECT 1 FROM pbl_team_members m WHERE m.team_id=t.id
+			AND (position(lower($6) in lower(m.student_name))>0 OR position(lower($6) in lower(m.roll_number))>0)))
+		ORDER BY t.created_at DESC,t.id LIMIT $7 OFFSET $8
+	) item`, s.CollegeID, course, term, year, semester, search, limit, offset).Scan(&items)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	_ = response.OK(w, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+}
+
 func pblID(value string) bool {
 	var id pgtype.UUID
 	return value != "" && id.Scan(value) == nil && id.Valid
@@ -119,9 +209,13 @@ func (h *Handler) pblWorkspace(w http.ResponseWriter, r *http.Request) {
 	err := h.pool.QueryRow(r.Context(), `
 		WITH visible_offerings AS (
 			SELECT o.id,o.course_id,o.term_id,c.course_code,c.title as course,t.label AS term,o.closes_at,o.phase_one_due,o.phase_two_due,o.phase_three_due,
+				COALESCE(o.eligible_course_of_study,c.title) AS eligible_course_of_study,o.eligible_academic_year,o.eligible_semester,
+				$3 AND NOT EXISTS(SELECT 1 FROM pbl_teams pt WHERE pt.offering_id=o.id) AS can_change_audience,
 				EXISTS(SELECT 1 FROM users u JOIN campus_verifications v ON v.user_id=u.id AND v.college_id=u.college_id AND v.revoked_at IS NULL
 					WHERE u.id=$2 AND u.college_id=$1 AND u.account_type='campus' AND u.status='active'
-					AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title)))) AS eligible
+					AND ((o.eligible_course_of_study IS NULL AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title))))
+						OR (o.eligible_course_of_study IS NOT NULL AND lower(btrim(u.course_of_study))=lower(btrim(o.eligible_course_of_study))
+							AND u.academic_year=o.eligible_academic_year AND (o.eligible_semester IS NULL OR u.semester=o.eligible_semester)))) AS eligible
 			FROM pbl_offerings o JOIN academic_courses c ON c.id=o.course_id JOIN academic_terms t ON t.id=o.term_id
 			WHERE o.college_id=$1
 		), accessible_teams AS (
@@ -171,20 +265,26 @@ func (h *Handler) publishPBLOffering(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in, err := request.Decode[struct {
-		CourseID  string    `json:"course_id"`
-		TermID    string    `json:"term_id"`
-		ClosesAt  time.Time `json:"closes_at"`
-		FirstDue  time.Time `json:"phase_one_due"`
-		SecondDue time.Time `json:"phase_two_due"`
-		ThirdDue  time.Time `json:"phase_three_due"`
+		CourseID       string    `json:"course_id"`
+		TermID         string    `json:"term_id"`
+		EligibleCourse string    `json:"eligible_course_of_study"`
+		EligibleYear   *int16    `json:"eligible_academic_year"`
+		EligibleSem    *int16    `json:"eligible_semester"`
+		ClosesAt       time.Time `json:"closes_at"`
+		FirstDue       time.Time `json:"phase_one_due"`
+		SecondDue      time.Time `json:"phase_two_due"`
+		ThirdDue       time.Time `json:"phase_three_due"`
 	}](r)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
 	}
-	if !pblID(in.CourseID) || !pblID(in.TermID) || !time.Now().Before(in.ClosesAt) ||
+	in.EligibleCourse = strings.TrimSpace(in.EligibleCourse)
+	if !pblID(in.CourseID) || !pblID(in.TermID) || len(in.EligibleCourse) < 1 || len(in.EligibleCourse) > 120 ||
+		in.EligibleYear == nil || *in.EligibleYear < 1 || *in.EligibleYear > 12 ||
+		(in.EligibleSem != nil && (*in.EligibleSem < 1 || *in.EligibleSem > 24)) || !time.Now().Before(in.ClosesAt) ||
 		!in.ClosesAt.Before(in.FirstDue) || !in.FirstDue.Before(in.SecondDue) || !in.SecondDue.Before(in.ThirdDue) {
-		h.fail(w, r, 400, "pbl_deadlines_invalid", "choose a subject, term and increasing future deadlines", nil)
+		h.fail(w, r, 400, "pbl_offering_invalid", "choose a subject, term, eligible program and year, and increasing future deadlines", nil)
 		return
 	}
 	ctx := r.Context()
@@ -195,11 +295,61 @@ func (h *Handler) publishPBLOffering(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var id string
-	err = tx.QueryRow(ctx, `INSERT INTO pbl_offerings(college_id,course_id,term_id,published_by,closes_at,phase_one_due,phase_two_due,phase_three_due)
-		SELECT $1,c.id,t.id,$4,$5,$6,$7,$8 FROM academic_courses c JOIN academic_terms t ON t.college_id=c.college_id
+	err = tx.QueryRow(ctx, `INSERT INTO pbl_offerings(college_id,course_id,term_id,published_by,closes_at,phase_one_due,phase_two_due,phase_three_due,eligible_course_of_study,eligible_academic_year,eligible_semester)
+		SELECT $1,c.id,t.id,$4,$5,$6,$7,$8,$9,$10,$11 FROM academic_courses c JOIN academic_terms t ON t.college_id=c.college_id
 		WHERE c.college_id=$1 AND c.id=$2 AND c.is_pbl AND c.status='active' AND t.id=$3 RETURNING id::text`,
-		s.CollegeID, in.CourseID, in.TermID, s.UserID, in.ClosesAt, in.FirstDue, in.SecondDue, in.ThirdDue).Scan(&id)
+		s.CollegeID, in.CourseID, in.TermID, s.UserID, in.ClosesAt, in.FirstDue, in.SecondDue, in.ThirdDue,
+		in.EligibleCourse, in.EligibleYear, in.EligibleSem).Scan(&id)
 	h.finishPBL(w, r, tx, s, id, "pbl.offering_published", err)
+}
+
+func (h *Handler) updatePBLOfferingAudience(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.coordinator(w, r)
+	if !ok {
+		return
+	}
+	in, err := request.Decode[struct {
+		Course string `json:"eligible_course_of_study"`
+		Year   *int16 `json:"eligible_academic_year"`
+		Sem    *int16 `json:"eligible_semester"`
+	}](r)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	in.Course = strings.TrimSpace(in.Course)
+	if len(in.Course) < 1 || len(in.Course) > 120 || in.Year == nil || *in.Year < 1 || *in.Year > 12 ||
+		(in.Sem != nil && (*in.Sem < 1 || *in.Sem > 24)) {
+		h.fail(w, r, 400, "pbl_audience_invalid", "enter a program, year from 1 to 12, and optional semester from 1 to 24", nil)
+		return
+	}
+	ctx := r.Context()
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	id := chi.URLParam(r, "offering")
+	if !pblID(id) {
+		h.fail(w, r, 404, "pbl_resource_unavailable", "the requested PBL resource is unavailable", nil)
+		return
+	}
+	if err = tx.QueryRow(ctx, `SELECT id::text FROM pbl_offerings WHERE id=$1 AND college_id=$2 FOR UPDATE`, id, s.CollegeID).Scan(&id); err != nil {
+		h.pblFailure(w, r, err)
+		return
+	}
+	var hasTeams bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pbl_teams WHERE offering_id=$1 AND college_id=$2)`, id, s.CollegeID).Scan(&hasTeams); err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	if hasTeams {
+		h.fail(w, r, 409, "pbl_audience_locked", "the audience cannot change after a team has registered", nil)
+		return
+	}
+	_, err = tx.Exec(ctx, `UPDATE pbl_offerings SET eligible_course_of_study=$3,eligible_academic_year=$4,eligible_semester=$5 WHERE id=$1 AND college_id=$2`, id, s.CollegeID, in.Course, in.Year, in.Sem)
+	h.finishPBL(w, r, tx, s, id, "pbl.offering_audience_updated", err)
 }
 
 type pblRosterEntry struct {
@@ -258,44 +408,31 @@ func (h *Handler) registerPBLTeam(w http.ResponseWriter, r *http.Request) {
 			JOIN campus_verifications v ON v.user_id=u.id AND v.college_id=u.college_id AND v.revoked_at IS NULL
 			JOIN academic_courses c ON c.id=o.course_id AND c.college_id=o.college_id
 			WHERE u.id=$3 AND u.college_id=$2 AND u.account_type='campus' AND u.status='active'
-			AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title))))
-		RETURNING id::text`, offering, s.CollegeID, s.UserID, in.Title).Scan(&id)
+			AND ((o.eligible_course_of_study IS NULL AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title))))
+				OR (o.eligible_course_of_study IS NOT NULL AND lower(btrim(u.course_of_study))=lower(btrim(o.eligible_course_of_study))
+					AND u.academic_year=o.eligible_academic_year AND (o.eligible_semester IS NULL OR u.semester=o.eligible_semester))))
+		FOR UPDATE OF o RETURNING id::text`, offering, s.CollegeID, s.UserID, in.Title).Scan(&id)
 	if err == nil {
 		payload, _ := json.Marshal(in.Members)
-		_, err = tx.Exec(ctx, `INSERT INTO pbl_team_members(college_id,team_id,offering_id,student_name,roll_number,section)
-			SELECT $1,$2,$3,item->>'name',item->>'roll_number',item->>'section' FROM jsonb_array_elements($4::jsonb) item`,
-			s.CollegeID, id, offering, payload)
+		// shortcut: roster rows do not bind teammate accounts; add member claims before granting their repository access.
+		_, err = tx.Exec(ctx, `INSERT INTO pbl_team_members(college_id,team_id,offering_id,user_id,student_name,roll_number,section)
+			SELECT $1,$2,$3,CASE WHEN entry.ordinality=1 THEN $5::uuid END,
+			entry.item->>'name',entry.item->>'roll_number',entry.item->>'section'
+			FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS entry(item,ordinality)`,
+			s.CollegeID, id, offering, payload, s.UserID)
 	}
 	h.finishPBL(w, r, tx, s, id, "pbl.team_registered", err)
 }
 
-func (h *Handler) confirmPBLRoster(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) confirmPBLRegistration(w http.ResponseWriter, r *http.Request) {
 	s, ok := h.coordinator(w, r)
 	if !ok {
 		return
 	}
-	type match struct {
-		EntryID string `json:"entry_id"`
-		Handle  string `json:"handle"`
-	}
-	in, err := request.Decode[struct {
-		Matches []match `json:"matches"`
-	}](r)
-	if err != nil {
-		h.err.Handle(w, r, err)
-		return
-	}
 	id := chi.URLParam(r, "team")
-	if !pblID(id) || len(in.Matches) < 1 || len(in.Matches) > 12 {
-		h.fail(w, r, 400, "pbl_matches_invalid", "match each entry to a verified student", nil)
+	if !pblID(id) {
+		h.fail(w, r, 400, "pbl_team_invalid", "choose a submitted registration", nil)
 		return
-	}
-	for i := range in.Matches {
-		in.Matches[i].Handle = strings.ToLower(strings.TrimSpace(in.Matches[i].Handle))
-		if !pblID(in.Matches[i].EntryID) || len(in.Matches[i].Handle) < 3 || len(in.Matches[i].Handle) > 30 {
-			h.fail(w, r, 400, "pbl_matches_invalid", "match each entry to a verified student", nil)
-			return
-		}
 	}
 	ctx := r.Context()
 	tx, err := h.pool.Begin(ctx)
@@ -304,38 +441,10 @@ func (h *Handler) confirmPBLRoster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	var leader string
-	err = tx.QueryRow(ctx, `SELECT leader_id::text FROM pbl_teams WHERE id=$1 AND college_id=$2 AND confirmed_at IS NULL FOR UPDATE`, id, s.CollegeID).Scan(&leader)
-	if err != nil {
-		h.pblFailure(w, r, err)
-		return
-	}
-	payload, _ := json.Marshal(in.Matches)
-	updated, err := tx.Exec(ctx, `UPDATE pbl_team_members m SET user_id=u.id
-		FROM jsonb_to_recordset($3::jsonb) AS x(entry_id uuid,handle text)
-		JOIN users u ON u.handle=x.handle AND u.college_id=$2 AND u.account_type='campus' AND u.status='active'
-		JOIN campus_verifications v ON v.college_id=u.college_id AND v.user_id=u.id AND v.revoked_at IS NULL
-		WHERE m.id=x.entry_id AND m.team_id=$1 AND m.college_id=$2
-		AND EXISTS(SELECT 1 FROM pbl_offerings o JOIN academic_courses c ON c.id=o.course_id AND c.college_id=o.college_id
-			WHERE o.id=m.offering_id AND o.college_id=m.college_id
-			AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title))))`, id, s.CollegeID, payload)
-	if err != nil {
-		h.pblFailure(w, r, err)
-		return
-	}
-	if updated.RowsAffected() != int64(len(in.Matches)) {
-		h.fail(w, r, 409, "pbl_roster_unmatched", "some entries did not match a verified student whose profile course matches this offering", nil)
-		return
-	}
 	err = tx.QueryRow(ctx, `UPDATE pbl_teams t SET confirmed_at=clock_timestamp() WHERE t.id=$1 AND t.college_id=$2
-		AND EXISTS(SELECT 1 FROM pbl_team_members m WHERE m.team_id=t.id AND m.user_id=$3)
-		AND NOT EXISTS(SELECT 1 FROM pbl_team_members m WHERE m.team_id=t.id AND m.user_id IS NULL)
-		RETURNING t.id::text`, id, s.CollegeID, leader).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		h.fail(w, r, 409, "pbl_roster_incomplete", "match every roster entry and include the team leader", nil)
-		return
-	}
-	h.finishPBL(w, r, tx, s, id, "pbl.roster_confirmed", err)
+		AND t.confirmed_at IS NULL AND EXISTS(SELECT 1 FROM pbl_team_members m WHERE m.team_id=t.id AND m.user_id=t.leader_id)
+		RETURNING t.id::text`, id, s.CollegeID).Scan(&id)
+	h.finishPBL(w, r, tx, s, id, "pbl.registration_confirmed", err)
 }
 
 func (h *Handler) assignPBLFaculty(w http.ResponseWriter, r *http.Request) {
