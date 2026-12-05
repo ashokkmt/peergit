@@ -133,6 +133,7 @@ export function PBLWorkspace({ mode = "student" }: { mode?: "student" | "coordin
           </form>
         </Panel>}
         {mode === "student" && <Panel title="Register a team">
+          <p className="m-0 text-sm text-muted">Only open forms matching the course of study saved in your profile are available.</p>
           <form className="grid gap-3" onSubmit={(e) => submit(e, (form) => action(root + "/offerings/" + form.get("offering") + "/teams", "POST", {
             title: form.get("title"),
             members: Array.from({ length: registrationSize }, (_, index) => ({ name: form.get(`name_${index}`), roll_number: form.get(`roll_${index}`), section: form.get(`section_${index}`) })),

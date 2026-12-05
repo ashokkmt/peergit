@@ -119,8 +119,9 @@ func (h *Handler) pblWorkspace(w http.ResponseWriter, r *http.Request) {
 	err := h.pool.QueryRow(r.Context(), `
 		WITH visible_offerings AS (
 			SELECT o.id,o.course_id,o.term_id,c.course_code,c.title as course,t.label AS term,o.closes_at,o.phase_one_due,o.phase_two_due,o.phase_three_due,
-				EXISTS(SELECT 1 FROM academic_enrollments e JOIN academic_cohorts co ON co.id=e.cohort_id AND co.college_id=e.college_id
-					WHERE e.user_id=$2 AND e.college_id=$1 AND e.status='active' AND co.course_id=o.course_id AND co.term_id=o.term_id) AS eligible
+				EXISTS(SELECT 1 FROM users u JOIN campus_verifications v ON v.user_id=u.id AND v.college_id=u.college_id AND v.revoked_at IS NULL
+					WHERE u.id=$2 AND u.college_id=$1 AND u.account_type='campus' AND u.status='active'
+					AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title)))) AS eligible
 			FROM pbl_offerings o JOIN academic_courses c ON c.id=o.course_id JOIN academic_terms t ON t.id=o.term_id
 			WHERE o.college_id=$1
 		), accessible_teams AS (
@@ -253,9 +254,11 @@ func (h *Handler) registerPBLTeam(w http.ResponseWriter, r *http.Request) {
 	var id string
 	err = tx.QueryRow(ctx, `INSERT INTO pbl_teams(college_id,offering_id,leader_id,title)
 		SELECT o.college_id,o.id,$3,$4 FROM pbl_offerings o WHERE o.id=$1 AND o.college_id=$2
-		AND o.closes_at>clock_timestamp() AND EXISTS(SELECT 1 FROM academic_enrollments e
-			JOIN academic_cohorts co ON co.id=e.cohort_id AND co.college_id=e.college_id
-			WHERE e.user_id=$3 AND e.college_id=$2 AND e.status='active' AND co.course_id=o.course_id AND co.term_id=o.term_id)
+		AND o.closes_at>clock_timestamp() AND EXISTS(SELECT 1 FROM users u
+			JOIN campus_verifications v ON v.user_id=u.id AND v.college_id=u.college_id AND v.revoked_at IS NULL
+			JOIN academic_courses c ON c.id=o.course_id AND c.college_id=o.college_id
+			WHERE u.id=$3 AND u.college_id=$2 AND u.account_type='campus' AND u.status='active'
+			AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title))))
 		RETURNING id::text`, offering, s.CollegeID, s.UserID, in.Title).Scan(&id)
 	if err == nil {
 		payload, _ := json.Marshal(in.Members)
@@ -313,16 +316,15 @@ func (h *Handler) confirmPBLRoster(w http.ResponseWriter, r *http.Request) {
 		JOIN users u ON u.handle=x.handle AND u.college_id=$2 AND u.account_type='campus' AND u.status='active'
 		JOIN campus_verifications v ON v.college_id=u.college_id AND v.user_id=u.id AND v.revoked_at IS NULL
 		WHERE m.id=x.entry_id AND m.team_id=$1 AND m.college_id=$2
-		AND EXISTS(SELECT 1 FROM pbl_offerings o JOIN academic_cohorts c
-			ON c.college_id=o.college_id AND c.course_id=o.course_id AND c.term_id=o.term_id
-			JOIN academic_enrollments e ON e.cohort_id=c.id AND e.college_id=c.college_id AND e.user_id=u.id AND e.status='active'
-			WHERE o.id=m.offering_id AND o.college_id=m.college_id)`, id, s.CollegeID, payload)
+		AND EXISTS(SELECT 1 FROM pbl_offerings o JOIN academic_courses c ON c.id=o.course_id AND c.college_id=o.college_id
+			WHERE o.id=m.offering_id AND o.college_id=m.college_id
+			AND lower(btrim(u.course_of_study)) IN (lower(btrim(c.course_code)),lower(btrim(c.title))))`, id, s.CollegeID, payload)
 	if err != nil {
 		h.pblFailure(w, r, err)
 		return
 	}
 	if updated.RowsAffected() != int64(len(in.Matches)) {
-		h.fail(w, r, 409, "pbl_roster_unmatched", "some entries did not match a verified student enrolled in this offering", nil)
+		h.fail(w, r, 409, "pbl_roster_unmatched", "some entries did not match a verified student whose profile course matches this offering", nil)
 		return
 	}
 	err = tx.QueryRow(ctx, `UPDATE pbl_teams t SET confirmed_at=clock_timestamp() WHERE t.id=$1 AND t.college_id=$2
