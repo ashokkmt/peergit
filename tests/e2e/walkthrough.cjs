@@ -72,15 +72,18 @@ async function setupCollegeAdmin(browser, baseURL) {
   await admin.getByRole('button', { name: 'Skip for now' }).click();
   await admin.getByRole('heading', { name: 'Faculty administration' }).waitFor();
   assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await admin.getByRole('button', { name: 'Domains' }).click();
   const domains = admin.locator('section').filter({ has: admin.getByRole('heading', { name: 'College email domains' }) });
   await domains.getByLabel('Domain').fill('local.edu');
   await domains.getByRole('button', { name: 'Add domain' }).click();
   await admin.getByText('College domain added. Students can now verify with addresses from this domain.').waitFor();
+  await admin.getByRole('button', { name: 'Departments' }).click();
   const departments = admin.locator('section').filter({ has: admin.getByRole('heading', { name: 'Departments' }) });
   await departments.getByLabel('Department name').fill('Computer Science');
   await departments.getByLabel('Slug').fill('computer-science');
   await departments.getByRole('button', { name: 'Add department' }).click();
   await admin.getByText('Department created. Faculty options are refreshed.').waitFor();
+  await admin.getByRole('button', { name: 'Faculty' }).click();
   return admin;
 }
 
@@ -116,12 +119,12 @@ async function runPhase8A(browser, baseURL, student, admin) {
     faculty[role] = page;
   }
   const { coordinator, mentor } = faculty;
-  await coordinator.getByRole('link', { name: 'PBL coordination' }).click();
+  await coordinator.getByRole('link', { name: 'PBL coordination Grant', exact: true }).click();
   await verifyNewAuthenticator(coordinator);
   const panel = (page, name) => page.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
   const course = panel(coordinator, 'Create a PBL course');
-  await course.getByLabel('Course code').fill('BTECH');
-  await course.getByLabel('Course title').fill('BTech');
+  await course.getByLabel('Course code').fill('PBL-OS');
+  await course.getByLabel('Course title').fill('PBL OS');
   await course.getByRole('button', { name: 'Create course' }).click();
   await coordinator.getByText('PBL course created.').waitFor();
   const term = panel(coordinator, 'Set up a term');
@@ -134,18 +137,18 @@ async function runPhase8A(browser, baseURL, student, admin) {
   await term.getByLabel('Ends on').fill(future(24 * 30).slice(0, 10));
   await term.getByRole('button', { name: 'Create term' }).click();
   await coordinator.getByText('Term created.').waitFor();
-  const studentSession = await student.request.get(baseURL + '/api/v1/session').then(response => response.json());
-  const studentID = /^Test Student (\d+)$/.exec(studentSession.data.user.display_name)?.[1];
-  assert(studentID, 'expected the synthetic OAuth fixture display name');
-  const studentHandle = 'github_' + studentID;
   await student.goto(baseURL + '/account/profile');
   await student.getByLabel('Course of study').fill('BTech');
-  await student.getByLabel('Semester').fill('3');
+  await student.getByLabel('Current year').fill('3');
+  await student.getByLabel('Semester').fill('7');
   await student.getByRole('button', { name: 'Save profile' }).click();
   await student.getByText('Your profile and consent choices are saved.').waitFor();
   const publish = panel(coordinator, 'Publish registration');
-  await publish.getByLabel('Subject').selectOption({ label: 'BTECH · BTech' });
+  await publish.getByLabel('Subject').selectOption({ label: 'PBL-OS · PBL OS' });
   await publish.getByLabel('Term').selectOption({ label: 'Browser Term' });
+  await publish.getByLabel('Eligible course of study').fill('BTech');
+  await publish.getByLabel('Eligible year').fill('3');
+  await publish.getByLabel('Eligible semester (optional)').fill('7');
   for (const [label, hours] of [['Registration closes', 24], ['Phase 1 deadline', 48], ['Phase 2 deadline', 72], ['Phase 3 deadline', 96]]) {
     await publish.getByLabel(label).fill(future(hours));
   }
@@ -153,36 +156,21 @@ async function runPhase8A(browser, baseURL, student, admin) {
   await coordinator.getByText('Registrations opened.').waitFor();
 
   await student.goto(baseURL + '/academics/pbl');
-  await student.getByLabel('Offering').selectOption({ label: 'BTECH · Browser Term' });
+  await student.getByLabel('Offering').selectOption({ label: 'PBL-OS · BTech year 3 semester 7 · Browser Term' });
   await student.getByLabel('Team project name').fill('Browser Coursework Team');
   await student.getByLabel('Student name').fill('Browser Lead');
   await student.getByLabel('Roll number').fill('BTECH-001');
   await student.getByLabel('Section').fill('A1');
   await student.getByRole('button', { name: 'Submit roster' }).click();
-  await student.getByText('Roster submitted for reconciliation.').waitFor();
-  await coordinator.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await coordinator.getByLabel('Verified handle for Browser Lead').fill(studentHandle);
-  await coordinator.getByRole('button', { name: 'Confirm roster' }).click();
-  await coordinator.getByText('Roster confirmed.', { exact: true }).waitFor();
-  await coordinator.getByLabel('Faculty', { exact: true }).selectOption({ label: 'Browser Mentor' });
-  await coordinator.getByRole('button', { name: 'Assign faculty' }).click();
-  await coordinator.getByText('Faculty assignment saved.').waitFor();
-  await student.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await student.getByLabel('Idea description').fill('Compare operating system scheduling algorithms.');
-  await student.getByRole('button', { name: 'Submit idea' }).click();
-  await student.getByText('Idea submitted.').waitFor();
-  await mentor.getByRole('link', { name: 'Assigned PBL teams' }).click();
-  await mentor.getByLabel('Decision').selectOption('approved');
-  await mentor.getByRole('button', { name: 'Save idea review' }).click();
-  await mentor.getByText('Idea review saved.').waitFor();
-
+  await student.getByText('Registration submitted.', { exact: true }).waitFor();
   await student.getByRole('button', { name: 'Create on PeerGit' }).click();
   await student.getByText('Repository request recorded.').waitFor();
-  const cloneURL = student.getByLabel('PeerGit clone URL');
+  const cloneURL = student.getByRole('textbox', { name: 'PeerGit clone URL' });
   for (let tries = 0; tries < 30 && !(await cloneURL.count()); tries++) {
     await student.getByRole('button', { name: 'Refresh repository' }).click();
     await new Promise(resolve => setTimeout(resolve, 600));
   }
+  assert.equal(await cloneURL.count(), 1, 'team leader should provision a repository before coordinator confirmation');
   const remote = new URL(await cloneURL.inputValue(), baseURL);
   const directAPI = new URL(remote.pathname, process.env.API_ORIGIN);
   await student.getByRole('button', { name: 'Issue Git credential' }).click();
@@ -206,6 +194,24 @@ async function runPhase8A(browser, baseURL, student, admin) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+  assert.equal(await coordinator.locator('a a').count(), 0, 'staff shell must not render nested links');
+  await coordinator.getByRole('link', { name: 'PBL registrations' }).click();
+  await coordinator.getByText('Browser Coursework Team', { exact: true }).waitFor();
+  await coordinator.getByRole('button', { name: 'Confirm registration' }).click();
+  await coordinator.getByText('Registration confirmed.', { exact: true }).waitFor();
+  await coordinator.getByRole('link', { name: 'PBL coordination Grant', exact: true }).click();
+  await coordinator.getByLabel('Faculty', { exact: true }).selectOption({ label: 'Browser Mentor' });
+  await coordinator.getByRole('button', { name: 'Assign faculty' }).click();
+  await coordinator.getByText('Faculty assignment saved.').waitFor();
+  await student.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await student.getByLabel('Idea description').fill('Compare operating system scheduling algorithms.');
+  await student.getByRole('button', { name: 'Submit idea' }).click();
+  await student.getByText('Idea submitted.').waitFor();
+  await mentor.getByRole('navigation', { name: 'Faculty workspace' }).getByRole('link', { name: 'Assigned PBL teams', exact: true }).click();
+  await mentor.getByLabel('Decision').selectOption('approved');
+  await mentor.getByRole('button', { name: 'Save idea review' }).click();
+  await mentor.getByText('Idea review saved.').waitFor();
+
   await student.getByRole('button', { name: 'Refresh', exact: true }).click();
   await student.getByLabel('Checkpoint', { exact: true }).selectOption('1');
   await student.getByLabel('Pushed commit SHA').fill(sha);
@@ -446,7 +452,7 @@ async function runPhase8A(browser, baseURL, student, admin) {
       assert.equal((await phase6.goto(baseURL + retired)).status(), 404);
     }
     await phase6.goto(baseURL + '/academics/pbl');
-    await phase6.getByLabel('PeerGit clone URL').waitFor();
+    await phase6.getByRole('textbox', { name: 'PeerGit clone URL' }).waitFor();
     await phase6.getByRole('button', { name: 'Issues', exact: true }).click();
     await phase6.getByLabel('Issue title').waitFor();
     for (const width of [320, 390, 1440]) {

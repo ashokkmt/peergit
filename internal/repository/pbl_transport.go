@@ -91,7 +91,7 @@ func (h *Handler) pblGit(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(password))
 	var name, tenant, actor, binding, branch string
 	err := h.pool.QueryRow(ctx, `SELECT b.repository_name,n.college_id::text,k.user_id::text,b.id::text,b.default_branch
-		FROM pbl_git_credentials k JOIN pbl_active_team_members m ON m.team_id=k.team_id AND m.user_id=k.user_id AND m.college_id=k.college_id
+		FROM pbl_git_credentials k JOIN pbl_repository_members m ON m.team_id=k.team_id AND m.user_id=k.user_id AND m.college_id=k.college_id
 		JOIN pbl_provisions n ON n.team_id=k.team_id AND n.state='ready'
 		JOIN repositories p ON p.project_id=n.project_id AND p.college_id=n.college_id
 		JOIN repository_bindings b ON b.repository_id=p.id AND b.college_id=p.college_id
@@ -175,7 +175,7 @@ func (h *Handler) forwardPBLPush(w http.ResponseWriter, r *http.Request, ctx con
 	defer tx.Rollback(ctx)
 	var allowed bool
 	err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,61)) AND EXISTS(
-		SELECT 1 FROM pbl_git_credentials k JOIN pbl_active_team_members m ON m.team_id=k.team_id AND m.user_id=k.user_id AND m.college_id=k.college_id
+		SELECT 1 FROM pbl_git_credentials k JOIN pbl_repository_members m ON m.team_id=k.team_id AND m.user_id=k.user_id AND m.college_id=k.college_id
 		WHERE k.team_id=$2 AND k.secret_hash=$3 AND k.revoked_at IS NULL AND k.expires_at>clock_timestamp())`,
 		team, team, digest).Scan(&allowed)
 	if err != nil || !allowed {

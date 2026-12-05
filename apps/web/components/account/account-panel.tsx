@@ -490,7 +490,7 @@ export function AccountPanel({ section = "profile" }: { section?: "profile" | "s
           {me?.college_id && (
             <fieldset className="grid gap-3 rounded-lg border border-hairline p-3 sm:grid-cols-2">
               <legend className="px-1 text-sm font-semibold">Academic details</legend>
-              <p className="m-0 text-sm text-muted sm:col-span-2">Enter the exact course code or title published by your PBL coordinator. Course of study controls which PBL forms you can open. These details appear in campus search only with your profile discovery consent.</p>
+              <p className="m-0 text-sm text-muted sm:col-span-2">Enter your program, such as BTech, and your current year. PBL access matches the program and year; a form may also require a specific semester. These details appear in campus search only with your profile discovery consent.</p>
               {([
                 ["course_of_study", "Course of study", 120, 0],
                 ["year", "Current year", 0, 12],

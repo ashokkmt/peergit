@@ -2,24 +2,73 @@
 
 import { AcademicPortal } from "@/components/academic/academic-portal";
 import { PBLWorkspace } from "@/components/academic/pbl-workspace";
-import { StaffGate, StaffSignOut } from "./access";
+import { PBLRegistrations } from "@/components/academic/pbl-registrations";
+import { StaffGate } from "./access";
 
-type Screen = "faculty" | "programs" | "coordinator" | "mentor";
+type Screen = "faculty" | "programs" | "coordinator" | "registrations" | "mentor";
 
 export function FacultyWorkspace({ screen }: { screen: Screen }) {
-  return <StaffGate kind="faculty" coordinate={screen === "coordinator"}>{(csrf, user) => <>
-    <header className="border-b border-hairline bg-surface">
-      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <nav aria-label="Faculty workspace" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm font-medium">
-          <a className="text-link hover:underline" href="/faculty">Faculty workspace</a>
-          <a className="text-link hover:underline" href="/faculty/programs">Programs and reviews</a>
-          <a className="text-link hover:underline" href="/faculty/reviews">Assigned PBL teams</a>
-          <a className="text-link hover:underline" href="/faculty/settings">Security settings</a>
-          {user.pbl_coordinator && <a className="text-link hover:underline" href="/faculty/pbl">PBL coordination</a>}
-        </nav>
-        <StaffSignOut csrf={csrf} kind="faculty" />
-      </div>
-    </header>
-    {screen === "faculty" || screen === "programs" ? <AcademicPortal section={screen} staff /> : <PBLWorkspace mode={screen} />}
-  </>}</StaffGate>;
+  return (
+    <StaffGate
+      kind="faculty"
+      coordinate={screen === "coordinator" || screen === "registrations"}
+      navItems={(user) => [
+        {
+          id: "faculty",
+          label: "My work",
+          href: "/faculty",
+          active: screen === "faculty",
+        },
+        {
+          id: "programs",
+          label: "Programs & reviews",
+          href: "/faculty/programs",
+          active: screen === "programs",
+        },
+        {
+          id: "mentor",
+          label: "Assigned PBL teams",
+          href: "/faculty/reviews",
+          active: screen === "mentor",
+        },
+        ...(user.pbl_coordinator
+          ? [
+              {
+                id: "coordinator",
+                label: "PBL coordination",
+                href: "/faculty/pbl",
+                badge: "Grant",
+                active: screen === "coordinator",
+              },
+              {
+                id: "registrations",
+                label: "PBL registrations",
+                href: "/faculty/pbl/registrations",
+                active: screen === "registrations",
+              },
+            ]
+          : []),
+        {
+          id: "security",
+          label: "Security",
+          href: "/faculty/settings",
+          active: false,
+        },
+      ]}
+    >
+      {(_csrf, user) =>
+        screen === "faculty" || screen === "programs" ? (
+          <AcademicPortal
+            section={screen}
+            staff
+            pblCoordinator={Boolean(user.pbl_coordinator)}
+          />
+        ) : screen === "registrations" ? (
+          <PBLRegistrations />
+        ) : (
+          <PBLWorkspace mode={screen} />
+        )
+      }
+    </StaffGate>
+  );
 }

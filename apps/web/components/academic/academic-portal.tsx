@@ -146,11 +146,11 @@ function SelectField({
   defaultValue?: string;
 }) {
   return (
-    <label className="grid gap-1.5 text-[13px] font-medium text-on-surface">
+    <label className="grid min-w-0 gap-1.5 text-[13px] font-medium text-on-surface">
       {label}
       <select
         name={name}
-        className="min-h-10 w-full rounded-lg border border-control bg-canvas px-3 text-sm text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+        className="min-h-10 w-full min-w-0 rounded-lg border border-control bg-canvas px-3 text-sm text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
         required={required}
         defaultValue={defaultValue}
       >
@@ -195,7 +195,15 @@ function Panel({
   );
 }
 
-export function AcademicPortal({ section, staff = false }: { section: Section; staff?: boolean }) {
+export function AcademicPortal({
+  section,
+  staff = false,
+  pblCoordinator = false,
+}: {
+  section: Section;
+  staff?: boolean;
+  pblCoordinator?: boolean;
+}) {
   const [data, setData] = useState<Record<string, unknown>>({});
   const [status, setStatus] = useState("Loading your campus workspace…");
   const [busy, setBusy] = useState(false);
@@ -204,6 +212,8 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
   const [exportID, setExportID] = useState("");
   const [exportType, setExportType] = useState<"call" | "cohort">("call");
   const [userID, setUserID] = useState("");
+  const [selectedCourseCode, setSelectedCourseCode] = useState("");
+  const [selectedTerm, setSelectedTerm] = useState("");
 
   async function get(path: string) {
     const response = await fetch(`/api/v1${path}`, { cache: "no-store" });
@@ -227,6 +237,7 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
           "/academic/faculty",
           "/academic/projects",
           "/academic/digest",
+          "/academic/pbl",
         ],
         academics: [
           "/academic/terms",
@@ -238,7 +249,7 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
         programs: [
           "/academic/calls",
           "/academic/program-cohorts",
-          ...(staff ? ["/academic/faculty"] : []),
+          ...(staff ? ["/academic/faculty", "/academic/courses", "/academic/terms", "/academic/cohorts"] : []),
           "/academic/projects",
         ],
       };
@@ -395,37 +406,103 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
         };
       }
     | undefined;
+  const pblData = data["/academic/pbl"] as
+    | {
+        offerings?: { id?: string; course_code?: string; course?: string; term?: string }[];
+        teams?: {
+          id: string;
+          offering_id?: string;
+          title: string;
+          confirmed?: boolean;
+          can_review?: boolean;
+          members?: { id: string }[];
+          checkpoints?: { stage: number; sha: string; capture_state: string }[];
+        }[];
+      }
+    | undefined;
+  const assignedPblTeams = (pblData?.teams ?? []).filter((t) => t.can_review);
   const canTeach = staff;
+  const filteredCohorts = cohorts.filter((cohort) => {
+    if (selectedCourseCode && text(cohort, "course_code") !== selectedCourseCode) return false;
+    if (selectedTerm && text(cohort, "term") !== selectedTerm) return false;
+    return true;
+  });
 
-  return (
+  const body = (
     <>
-      <a
-        href="#main-content"
-        className="fixed -top-20 left-4 z-50 rounded-lg bg-primary px-4 py-2.5 font-semibold text-on-primary focus:top-3"
-      >
-        Skip to content
-      </a>
-      {!staff && <SiteHeader workspace />}
-      <main
-        id="main-content"
-        className="mx-auto flex w-[min(1240px,calc(100%-32px))] flex-1 flex-col gap-6 py-8 md:w-[min(1240px,calc(100%-64px))] md:py-10"
-      >
-        <header className="flex flex-wrap items-end justify-between gap-4">
-          <div>
+      {staff && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl border border-hairline bg-surface px-4 py-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5 sm:gap-3">
+            <span className="inline-flex items-center gap-2 text-[13px] font-medium text-on-surface">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+              <span>Course &amp; term spine</span>
+            </span>
+            <label className="inline-flex min-w-0 max-w-full flex-1 sm:flex-none">
+              <span className="sr-only">Selected course</span>
+              <select
+                aria-label="Selected course"
+                value={selectedCourseCode}
+                onChange={(event) => setSelectedCourseCode(event.target.value)}
+                className="min-h-9 w-full min-w-0 max-w-full rounded-lg border border-hairline bg-raised px-3 text-[13px] font-medium text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+              >
+                <option value="">All courses</option>
+                {courses.map((course) => (
+                  <option key={text(course, "id")} value={text(course, "code")}>
+                    {text(course, "code")} · {text(course, "title")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="inline-flex min-w-0 max-w-full flex-1 sm:flex-none">
+              <span className="sr-only">Selected term</span>
+              <select
+                aria-label="Selected term"
+                value={selectedTerm}
+                onChange={(event) => setSelectedTerm(event.target.value)}
+                className="min-h-9 w-full min-w-0 max-w-full rounded-lg border border-hairline bg-raised px-3 text-[13px] font-medium text-on-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-link"
+              >
+                <option value="">All terms</option>
+                {terms.map((term) => (
+                  <option key={text(term, "id")} value={text(term, "label")}>
+                    {text(term, "label")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {pblCoordinator ? (
+            <a
+              href="/faculty/pbl"
+              className="inline-flex min-h-9 items-center rounded-lg border border-primary bg-primary px-3 py-1.5 text-[13px] font-semibold text-on-primary no-underline hover:opacity-90"
+            >
+              Open PBL coordination
+            </a>
+          ) : (
+            <span className="text-xs font-medium text-muted">
+              Scoped to your assigned courses &amp; campus context
+            </span>
+          )}
+        </div>
+      )}
+
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          {!staff && (
             <p className="mb-1.5 mt-0 text-xs font-semibold tracking-[0.02em] text-link">
               {copy.eyebrow}
             </p>
-            <h1 className="m-0 max-w-3xl font-display text-[clamp(1.5rem,2.6vw,2.15rem)] font-semibold leading-[1.18] tracking-[-0.02em]">
-              {copy.title}
-            </h1>
-            <p className="mb-0 mt-1.5 max-w-[65ch] text-sm leading-[21px] text-muted">
-              {copy.description}
-            </p>
-          </div>
-          <Button variant="secondary" disabled={busy} onClick={() => void load()} type="button">
-            Refresh
-          </Button>
-        </header>
+          )}
+          <h1 className="m-0 max-w-3xl font-display text-[clamp(1.5rem,2.6vw,2.15rem)] font-semibold leading-[1.18] tracking-[-0.02em]">
+            {copy.title}
+          </h1>
+          <p className="mb-0 mt-1.5 max-w-[65ch] text-sm leading-[21px] text-muted">
+            {copy.description}
+          </p>
+        </div>
+        <Button variant="secondary" disabled={busy} onClick={() => void load()} type="button">
+          Refresh
+        </Button>
+      </header>
 
         {!staff && <nav
           className="flex items-center gap-1 overflow-x-auto border-b border-hairline [-webkit-overflow-scrolling:touch]"
@@ -478,8 +555,116 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
         )}
 
         {section === "faculty" && (
-          <div className="grid items-start gap-5 lg:grid-cols-2">
-            <div className="grid gap-5">
+          <div className="grid min-w-0 gap-6">
+            <Panel
+              title="Due next"
+              description="Assigned PBL teams, commit evidence, and cohorts scoped to your course & term spine."
+            >
+              {assignedPblTeams.length === 0 && filteredCohorts.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-control bg-canvas p-4">
+                  <p className="m-0 text-sm text-muted">
+                    No assigned PBL teams or course cohorts match this filter yet.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href="/faculty/programs"
+                      className="inline-flex min-h-9 items-center rounded-lg border border-control bg-surface px-3 py-1.5 text-[13px] font-medium text-on-surface no-underline hover:bg-raised"
+                    >
+                      Open Programs &amp; reviews
+                    </a>
+                    <a
+                      href="/faculty/reviews"
+                      className="inline-flex min-h-9 items-center rounded-lg border border-control bg-surface px-3 py-1.5 text-[13px] font-medium text-on-surface no-underline hover:bg-raised"
+                    >
+                      Assigned PBL teams
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  {assignedPblTeams.length > 0 && (
+                    <div className="overflow-x-auto rounded-xl border border-hairline bg-canvas">
+                      <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-hairline bg-surface text-xs font-semibold text-muted">
+                            <th className="px-4 py-2.5">Team</th>
+                            <th className="px-4 py-2.5">Course / term</th>
+                            <th className="px-4 py-2.5">Checkpoint state</th>
+                            <th className="px-4 py-2.5 text-right">Next action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-hairline">
+                          {assignedPblTeams.map((team) => {
+                            const off = (pblData?.offerings ?? []).find(
+                              (o) => o.id === team.offering_id,
+                            );
+                            const latest = team.checkpoints?.[team.checkpoints.length - 1];
+                            return (
+                              <tr key={team.id}>
+                                <td className="px-4 py-3 font-medium text-on-surface">
+                                  <div>{team.title}</div>
+                                  <div className="text-xs font-normal text-muted">
+                                    {team.members?.length ?? 0} members
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-xs text-muted">
+                                  {[off?.course_code, off?.term].filter(Boolean).join(" · ") || "—"}
+                                </td>
+                                <td className="px-4 py-3 text-xs">
+                                  {latest ? (
+                                    <div className="grid gap-0.5">
+                                      <code className="font-mono text-on-surface">
+                                        {latest.sha.slice(0, 7)}
+                                      </code>
+                                      <span className="text-muted">
+                                        {latest.capture_state}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted">No checkpoint submitted</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-right">
+                                  <a
+                                    href="/faculty/reviews"
+                                    className="inline-flex min-h-8 items-center rounded-lg border border-control bg-surface px-3 py-1 text-xs font-medium text-on-surface no-underline hover:bg-raised"
+                                  >
+                                    Review
+                                  </a>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {filteredCohorts.length > 0 && (
+                    <ItemList
+                      items={filteredCohorts}
+                      empty="No cohorts."
+                      render={(cohort) => (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            <strong className="font-mono">{text(cohort, "course_code")}</strong> ·{" "}
+                            {text(cohort, "label")} · {text(cohort, "term")}
+                          </span>
+                          <a
+                            href="/faculty/programs"
+                            className="text-xs font-medium text-link hover:underline"
+                          >
+                            Manage in Programs &amp; reviews
+                          </a>
+                        </div>
+                      )}
+                    />
+                  )}
+                </div>
+              )}
+            </Panel>
+
+            <div className="grid min-w-0 items-start gap-5 lg:grid-cols-2">
               <Panel
                 title="Endorse supervised project work"
                 description="Endorse a project you supervise through a linked assignment, or a project you are a member of. Endorsements are reversible."
@@ -578,188 +763,6 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
                 </form>
               </Panel>
             </div>
-
-            {canTeach && (
-              <div className="grid gap-5">
-                <Panel
-                  title="Courses, terms & cohorts"
-                  description="Verified faculty can define courses and academic terms, then group enrolled students into cohorts."
-                >
-                  <form
-                    className="grid gap-3"
-                    onSubmit={(event) => void submit(event, "/academic/courses")}
-                  >
-                    <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
-                      <Field
-                        name="code"
-                        label="Course code"
-                        placeholder="CS-340"
-                        required
-                        maxLength={40}
-                      />
-                      <Field
-                        name="title"
-                        label="Course title"
-                        placeholder="Software Engineering Studio"
-                        required
-                        maxLength={160}
-                      />
-                    </div>
-                    <TextField
-                      name="description"
-                      label="Description"
-                      placeholder="What students will build and learn."
-                      maxLength={4000}
-                    />
-                    <div>
-                      <Button disabled={busy}>Create course</Button>
-                    </div>
-                  </form>
-                  <ItemList
-                    items={courses}
-                    empty="No courses are visible in this scope."
-                    render={(item) => (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          <strong className="font-mono">{text(item, "code")}</strong> ·{" "}
-                          {text(item, "title")}
-                        </span>
-                      </div>
-                    )}
-                  />
-
-                  <form
-                    className="grid gap-3 border-t border-hairline pt-4"
-                    onSubmit={(event) => void submit(event, "/academic/terms")}
-                  >
-                    <Field
-                      name="label"
-                      label="Term label"
-                      placeholder="Fall 2026"
-                      required
-                      maxLength={100}
-                    />
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <Field name="starts_at" label="Start date" type="date" required />
-                      <Field name="ends_at" label="End date" type="date" required />
-                    </div>
-                    <div>
-                      <Button variant="secondary" disabled={busy}>
-                        Create term
-                      </Button>
-                    </div>
-                  </form>
-                  <ItemList
-                    items={terms}
-                    empty="No terms created yet."
-                    render={(item) => (
-                      <span>
-                        <strong>{text(item, "label")}</strong> · starts{" "}
-                        {formatDate(text(item, "starts_at"))}
-                      </span>
-                    )}
-                  />
-
-                  <form
-                    className="grid gap-3 border-t border-hairline pt-4"
-                    onSubmit={(event) => void submit(event, "/academic/courses/COURSE_ID/cohorts")}
-                  >
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <SelectField
-                        name="course_id"
-                        label="Course"
-                        options={courses.map((course) => ({
-                          value: text(course, "id"),
-                          label: `${text(course, "code")} · ${text(course, "title")}`,
-                        }))}
-                      />
-                      <SelectField
-                        name="term_id"
-                        label="Term"
-                        options={terms.map((term) => ({
-                          value: text(term, "id"),
-                          label: `${text(term, "label")} · ${formatDate(text(term, "starts_at"))}`,
-                        }))}
-                      />
-                    </div>
-                    <Field
-                      name="label"
-                      label="Cohort label"
-                      placeholder="CS-340 / Section A"
-                      required
-                      maxLength={120}
-                    />
-                    <div>
-                      <Button variant="secondary" disabled={busy}>
-                        Create cohort
-                      </Button>
-                    </div>
-                  </form>
-                  <ItemList
-                    items={cohorts}
-                    empty="No course cohorts are available yet."
-                    render={(cohort) => (
-                      <span>
-                        <strong className="font-mono">{text(cohort, "course_code")}</strong> ·{" "}
-                        {text(cohort, "label")} · {text(cohort, "term")}
-                      </span>
-                    )}
-                  />
-                </Panel>
-
-                <Panel
-                  title="Publish research or program call"
-                  description="Open a campus call for teams to apply with an existing PeerGit project."
-                >
-                  <form
-                    className="grid gap-3"
-                    onSubmit={(event) => void submit(event, "/academic/calls")}
-                  >
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <SelectField
-                        name="kind"
-                        label="Opening type"
-                        options={[
-                          { value: "research", label: "Research opening" },
-                          { value: "program", label: "Campus program" },
-                        ]}
-                      />
-                      <SelectField
-                        name="status"
-                        label="Initial visibility"
-                        options={[
-                          { value: "open", label: "Open for applications" },
-                          { value: "draft", label: "Save as draft" },
-                        ]}
-                      />
-                    </div>
-                    <Field
-                      name="title"
-                      label="Opening title"
-                      placeholder="Campus sustainability research group"
-                      required
-                      maxLength={160}
-                    />
-                    <TextField
-                      name="description"
-                      label="Description"
-                      placeholder="Describe the opportunity, expected work, and context."
-                      required
-                      maxLength={8000}
-                    />
-                    <Field
-                      name="eligibility"
-                      label="Eligibility"
-                      placeholder="Open to verified students in any department"
-                      maxLength={4000}
-                    />
-                    <div>
-                      <Button disabled={busy}>Publish opening</Button>
-                    </div>
-                  </form>
-                </Panel>
-              </div>
-            )}
           </div>
         )}
 
@@ -887,6 +890,139 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
                 )}
               />
             </Panel>
+
+            {canTeach && (
+              <Panel
+                title="Courses, terms & cohorts"
+                description="Define regular courses and academic terms, then group enrolled students into cohorts."
+                className="lg:col-span-2"
+              >
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <div className="grid gap-4">
+                    <form
+                      className="grid gap-3"
+                      onSubmit={(event) => void submit(event, "/academic/courses")}
+                    >
+                      <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+                        <Field
+                          name="code"
+                          label="Course code"
+                          placeholder="CS-340"
+                          required
+                          maxLength={40}
+                        />
+                        <Field
+                          name="title"
+                          label="Course title"
+                          placeholder="Software Engineering Studio"
+                          required
+                          maxLength={160}
+                        />
+                      </div>
+                      <TextField
+                        name="description"
+                        label="Description"
+                        placeholder="What students will build and learn."
+                        maxLength={4000}
+                      />
+                      <div>
+                        <Button disabled={busy}>Create course</Button>
+                      </div>
+                    </form>
+                    <ItemList
+                      items={courses}
+                      empty="No courses are visible in this scope."
+                      render={(item) => (
+                        <span>
+                          <strong className="font-mono">{text(item, "code")}</strong> ·{" "}
+                          {text(item, "title")}
+                        </span>
+                      )}
+                    />
+                  </div>
+
+                  <div className="grid gap-4">
+                    <form
+                      className="grid gap-3"
+                      onSubmit={(event) => void submit(event, "/academic/terms")}
+                    >
+                      <Field
+                        name="label"
+                        label="Term label"
+                        placeholder="Fall 2026"
+                        required
+                        maxLength={100}
+                      />
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field name="starts_at" label="Start date" type="date" required />
+                        <Field name="ends_at" label="End date" type="date" required />
+                      </div>
+                      <div>
+                        <Button variant="secondary" disabled={busy}>
+                          Create term
+                        </Button>
+                      </div>
+                    </form>
+                    <ItemList
+                      items={terms}
+                      empty="No terms created yet."
+                      render={(item) => (
+                        <span>
+                          <strong>{text(item, "label")}</strong> · starts{" "}
+                          {formatDate(text(item, "starts_at"))}
+                        </span>
+                      )}
+                    />
+
+                    <form
+                      className="grid gap-3 border-t border-hairline pt-4"
+                      onSubmit={(event) => void submit(event, "/academic/courses/COURSE_ID/cohorts")}
+                    >
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <SelectField
+                          name="course_id"
+                          label="Course"
+                          options={courses.map((course) => ({
+                            value: text(course, "id"),
+                            label: `${text(course, "code")} · ${text(course, "title")}`,
+                          }))}
+                        />
+                        <SelectField
+                          name="term_id"
+                          label="Term"
+                          options={terms.map((term) => ({
+                            value: text(term, "id"),
+                            label: `${text(term, "label")} · ${formatDate(text(term, "starts_at"))}`,
+                          }))}
+                        />
+                      </div>
+                      <Field
+                        name="label"
+                        label="Cohort label"
+                        placeholder="CS-340 / Section A"
+                        required
+                        maxLength={120}
+                      />
+                      <div>
+                        <Button variant="secondary" disabled={busy}>
+                          Create cohort
+                        </Button>
+                      </div>
+                    </form>
+                    <ItemList
+                      items={filteredCohorts}
+                      empty="No course cohorts match the selected course or term."
+                      render={(cohort) => (
+                        <span>
+                          <strong className="font-mono">{text(cohort, "course_code")}</strong> ·{" "}
+                          {text(cohort, "label")} · {text(cohort, "term")}
+                        </span>
+                      )}
+                    />
+                  </div>
+                </div>
+              </Panel>
+            )}
           </div>
         )}
 
@@ -1186,11 +1322,165 @@ export function AcademicPortal({ section, staff = false }: { section: Section; s
                 </>
               )}
             </Panel>
+
+            {canTeach && (
+              <Panel
+                title="Courses, terms & cohorts"
+                description="Define regular courses and academic terms, then group enrolled students into cohorts."
+                className="lg:col-span-2"
+              >
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <div className="grid gap-4">
+                    <form
+                      className="grid gap-3"
+                      onSubmit={(event) => void submit(event, "/academic/courses")}
+                    >
+                      <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+                        <Field
+                          name="code"
+                          label="Course code"
+                          placeholder="CS-340"
+                          required
+                          maxLength={40}
+                        />
+                        <Field
+                          name="title"
+                          label="Course title"
+                          placeholder="Software Engineering Studio"
+                          required
+                          maxLength={160}
+                        />
+                      </div>
+                      <TextField
+                        name="description"
+                        label="Description"
+                        placeholder="What students will build and learn."
+                        maxLength={4000}
+                      />
+                      <div>
+                        <Button disabled={busy}>Create course</Button>
+                      </div>
+                    </form>
+                    <ItemList
+                      items={courses}
+                      empty="No courses are visible in this scope."
+                      render={(item) => (
+                        <span>
+                          <strong className="font-mono">{text(item, "code")}</strong> ·{" "}
+                          {text(item, "title")}
+                        </span>
+                      )}
+                    />
+                  </div>
+
+                  <div className="grid gap-4">
+                    <form
+                      className="grid gap-3"
+                      onSubmit={(event) => void submit(event, "/academic/terms")}
+                    >
+                      <Field
+                        name="label"
+                        label="Term label"
+                        placeholder="Fall 2026"
+                        required
+                        maxLength={100}
+                      />
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field name="starts_at" label="Start date" type="date" required />
+                        <Field name="ends_at" label="End date" type="date" required />
+                      </div>
+                      <div>
+                        <Button variant="secondary" disabled={busy}>
+                          Create term
+                        </Button>
+                      </div>
+                    </form>
+                    <ItemList
+                      items={terms}
+                      empty="No terms created yet."
+                      render={(item) => (
+                        <span>
+                          <strong>{text(item, "label")}</strong> · starts{" "}
+                          {formatDate(text(item, "starts_at"))}
+                        </span>
+                      )}
+                    />
+
+                    <form
+                      className="grid gap-3 border-t border-hairline pt-4"
+                      onSubmit={(event) => void submit(event, "/academic/courses/COURSE_ID/cohorts")}
+                    >
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <SelectField
+                          name="course_id"
+                          label="Course"
+                          options={courses.map((course) => ({
+                            value: text(course, "id"),
+                            label: `${text(course, "code")} · ${text(course, "title")}`,
+                          }))}
+                        />
+                        <SelectField
+                          name="term_id"
+                          label="Term"
+                          options={terms.map((term) => ({
+                            value: text(term, "id"),
+                            label: `${text(term, "label")} · ${formatDate(text(term, "starts_at"))}`,
+                          }))}
+                        />
+                      </div>
+                      <Field
+                        name="label"
+                        label="Cohort label"
+                        placeholder="CS-340 / Section A"
+                        required
+                        maxLength={120}
+                      />
+                      <div>
+                        <Button variant="secondary" disabled={busy}>
+                          Create cohort
+                        </Button>
+                      </div>
+                    </form>
+                    <ItemList
+                      items={filteredCohorts}
+                      empty="No course cohorts match the selected course or term."
+                      render={(cohort) => (
+                        <span>
+                          <strong className="font-mono">{text(cohort, "course_code")}</strong> ·{" "}
+                          {text(cohort, "label")} · {text(cohort, "term")}
+                        </span>
+                      )}
+                    />
+                  </div>
+                </div>
+              </Panel>
+            )}
           </div>
         )}
 
+      </>
+    );
+
+  if (staff) {
+    return <div className="grid min-w-0 gap-6">{body}</div>;
+  }
+
+  return (
+    <>
+      <a
+        href="#main-content"
+        className="fixed -top-20 left-4 z-50 rounded-lg bg-primary px-4 py-2.5 font-semibold text-on-primary focus:top-3"
+      >
+        Skip to content
+      </a>
+      <SiteHeader workspace />
+      <main
+        id="main-content"
+        className="mx-auto flex w-[min(1240px,calc(100%-32px))] flex-1 flex-col gap-6 py-8 md:w-[min(1240px,calc(100%-64px))] md:py-10"
+      >
+        {body}
       </main>
-      {!staff && <SiteFooter />}
+      <SiteFooter />
     </>
   );
 }

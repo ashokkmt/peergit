@@ -63,7 +63,7 @@ func TestPhase6APBLRelease(t *testing.T) {
 	other := id(`INSERT INTO colleges(slug,name) VALUES('pbl-other','Other Test Campus') RETURNING id::text`)
 	key := []byte("phase 6a synthetic integration signing key")
 	actors := map[string]string{}
-	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider", "otherfaculty", "bcastudent"} {
+	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider", "otherfaculty", "bcastudent", "wrongyear", "wrongsemester"} {
 		college := tenant
 		if actor == "outsider" || actor == "otherfaculty" {
 			college = other
@@ -80,13 +80,20 @@ func TestPhase6APBLRelease(t *testing.T) {
 		} else {
 			execSQL(`INSERT INTO campus_verifications(college_id,user_id,source) VALUES($1,$2,'administrator_review')`, college, uid)
 			course := "BTech"
+			year, semester := 3, 7
 			if actor == "leader" {
 				course = " bTeCh "
 			}
 			if actor == "bcastudent" {
 				course = "BCA"
 			}
-			execSQL(`UPDATE users SET course_of_study=$2,semester=3 WHERE id=$1`, uid, course)
+			if actor == "wrongyear" {
+				year = 2
+			}
+			if actor == "wrongsemester" {
+				semester = 6
+			}
+			execSQL(`UPDATE users SET course_of_study=$2,academic_year=$3,semester=$4 WHERE id=$1`, uid, course, year, semester)
 		}
 		execSQL(`INSERT INTO consent_records(user_id,purpose,policy_version) VALUES($1,'terms','draft-1'),($1,'privacy','draft-1')`, uid)
 		execSQL(`INSERT INTO sessions(user_id,college_id,token_hash,csrf_hash,expires_at,mfa_verified_at)
@@ -103,10 +110,10 @@ func TestPhase6APBLRelease(t *testing.T) {
 	offerings := map[string]string{}
 	for _, subject := range []string{"OS", "DBMS"} {
 		course := id(`INSERT INTO academic_courses(college_id,course_code,title,created_by,is_pbl) VALUES($1,$2,$3,$4,true) RETURNING id::text`,
-			tenant, subject, "BTech", actors["coordinator"])
+			tenant, "PBL-"+subject, "PBL "+subject, actors["coordinator"])
 		offerings[subject] = course
 	}
-	bcaCourse := id(`INSERT INTO academic_courses(college_id,course_code,title,created_by,is_pbl) VALUES($1,'BCA','BCA',$2,true) RETURNING id::text`, tenant, actors["coordinator"])
+	bcaCourse := id(`INSERT INTO academic_courses(college_id,course_code,title,created_by,is_pbl) VALUES($1,'PBL-UI','PBL User Interfaces',$2,true) RETURNING id::text`, tenant, actors["coordinator"])
 	forge := repository.ForgeConfig{URL: os.Getenv("TEST_PBL_FORGE_URL"), Owner: os.Getenv("TEST_PBL_FORGE_OWNER"), Token: os.Getenv("TEST_PBL_FORGE_TOKEN"),
 		WebhookURL: "http://host.docker.internal:8080/api/v1/pbl/forgejo/webhooks", WebhookSecret: "phase6a synthetic webhook signing key"}
 	var objects *storage.Store
@@ -167,19 +174,20 @@ func TestPhase6APBLRelease(t *testing.T) {
 		_ = json.Unmarshal(res.Body.Bytes(), &envelope)
 		return envelope.Data
 	}
-	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider", "otherfaculty", "bcastudent"} {
+	for _, actor := range []string{"leader", "member", "faculty", "coordinator", "outsider", "otherfaculty", "bcastudent", "wrongyear", "wrongsemester"} {
 		csrf[actor] = do(actor, "GET", "/session", nil, 200)["csrf_token"].(string)
 	}
 	root := "/academic/pbl"
 	now := time.Now().UTC()
 	for subject, course := range offerings {
-		body := map[string]any{"course_id": course, "term_id": term, "closes_at": now.Add(time.Hour), "phase_one_due": now.Add(2 * time.Hour),
+		body := map[string]any{"course_id": course, "term_id": term, "eligible_course_of_study": "BTech", "eligible_academic_year": 3, "eligible_semester": 7, "closes_at": now.Add(time.Hour), "phase_one_due": now.Add(2 * time.Hour),
 			"phase_two_due": now.Add(3 * time.Hour), "phase_three_due": now.Add(4 * time.Hour)}
 		do("leader", "POST", root+"/offerings", body, 403)
 		offerings[subject] = do("coordinator", "POST", root+"/offerings", body, 200)["id"].(string)
 	}
-	bcaOffering := do("coordinator", "POST", root+"/offerings", map[string]any{"course_id": bcaCourse, "term_id": term,
+	bcaOffering := do("coordinator", "POST", root+"/offerings", map[string]any{"course_id": bcaCourse, "term_id": term, "eligible_course_of_study": "BCA", "eligible_academic_year": 3,
 		"closes_at": now.Add(time.Hour), "phase_one_due": now.Add(2 * time.Hour), "phase_two_due": now.Add(3 * time.Hour), "phase_three_due": now.Add(4 * time.Hour)}, 200)["id"].(string)
+	do("coordinator", "PUT", root+"/offerings/"+offerings["OS"]+"/audience", map[string]any{"eligible_course_of_study": " btech ", "eligible_academic_year": 3, "eligible_semester": 7}, 200)
 	otherCourse := do("leader", "GET", root, nil, 200)["offerings"].([]any)
 	for _, raw := range otherCourse {
 		item := raw.(map[string]any)
@@ -188,6 +196,14 @@ func TestPhase6APBLRelease(t *testing.T) {
 		}
 	}
 	do("leader", "POST", root+"/offerings/"+bcaOffering+"/teams", map[string]any{"title": "Wrong course", "members": []map[string]string{{"name": "Leader", "roll_number": "wrong-001", "section": "A1"}}}, 404)
+	for _, actor := range []string{"wrongyear", "wrongsemester"} {
+		for _, raw := range do(actor, "GET", root, nil, 200)["offerings"].([]any) {
+			if raw.(map[string]any)["id"] == offerings["OS"] {
+				t.Fatalf("%s received a form outside their academic year or semester", actor)
+			}
+		}
+		do(actor, "POST", root+"/offerings/"+offerings["OS"]+"/teams", map[string]any{"title": "Wrong academic cohort", "members": []map[string]string{{"name": actor, "roll_number": "wrong-001", "section": "A1"}}}, 404)
+	}
 	bcaWorkspace := do("bcastudent", "GET", root, nil, 200)["offerings"].([]any)
 	foundBCA := false
 	for _, raw := range bcaWorkspace {
@@ -214,19 +230,45 @@ func TestPhase6APBLRelease(t *testing.T) {
 		team := do("leader", "POST", root+"/offerings/"+offerings[subject]+"/teams", roster, 200)["id"].(string)
 		if subject == "OS" {
 			osTeam = team
+			do("coordinator", "PUT", root+"/offerings/"+offerings[subject]+"/audience", map[string]any{"eligible_course_of_study": "BTech", "eligible_academic_year": 3}, 409)
 		} else {
 			dbmsTeam = team
 		}
 		base := root + "/teams/" + team
 		do("leader", "POST", base+"/rooms/team", map[string]string{}, 404)
-		match := func(a, b string) map[string]any {
-			return map[string]any{"matches": []map[string]string{
-				{"entry_id": id(`SELECT id::text FROM pbl_team_members WHERE team_id=$1 AND student_name='Leader'`, team), "handle": a},
-				{"entry_id": id(`SELECT id::text FROM pbl_team_members WHERE team_id=$1 AND student_name='Member'`, team), "handle": b},
-			}}
+		pendingRepository := do("leader", "GET", base+"/repository", nil, 200)
+		// Keep DBMS unprovisioned for the GitHub-copy scenario below.
+		if forge.URL != "" && subject == "OS" {
+			if pendingRepository["can_provision"] != true {
+				t.Fatal("eligible team leader could not provision a repository before confirmation")
+			}
+			do("leader", "POST", base+"/repository", map[string]string{}, 200)
 		}
-		do("coordinator", "PUT", base+"/roster", match("leader", "bcastudent"), 409)
-		do("coordinator", "PUT", base+"/roster", match("leader", "member"), 200)
+		var pendingRepoMembers, activeMembers int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pbl_repository_members WHERE team_id=$1 AND user_id=$2`, team, actors["leader"]).Scan(&pendingRepoMembers); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pbl_active_team_members WHERE team_id=$1`, team).Scan(&activeMembers); err != nil {
+			t.Fatal(err)
+		}
+		if pendingRepoMembers != 1 || activeMembers != 0 {
+			t.Fatalf("pending team permissions are wrong: repository=%d team=%d", pendingRepoMembers, activeMembers)
+		}
+		registrations := do("coordinator", "GET", "/academic/pbl/registrations?year=3&q=private-001", nil, 200)
+		registrationJSON, _ := json.Marshal(registrations)
+		if !bytes.Contains(registrationJSON, []byte("PRIVATE-001")) {
+			t.Fatalf("filtered PBL registrations did not include the submitted roster: %s", registrationJSON)
+		}
+		byName := do("coordinator", "GET", "/academic/pbl/registrations?year=3&q=Leader", nil, 200)
+		byNameJSON, _ := json.Marshal(byName)
+		if !bytes.Contains(byNameJSON, []byte("PRIVATE-001")) {
+			t.Fatal("PBL registrations could not be searched by student name")
+		}
+		do("coordinator", "PUT", base+"/confirm", map[string]any{}, 200)
+		if subject == "OS" {
+			// Link the accepted teammate in this fixture before testing team-only repository work.
+			execSQL(`UPDATE pbl_team_members SET user_id=$3 WHERE team_id=$1 AND roll_number=$2 AND user_id IS NULL`, team, "PRIVATE-002", actors["member"])
+		}
 		do("leader", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["faculty"]}, 403)
 		do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["otherfaculty"]}, 404)
 		do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["faculty"]}, 200)
@@ -236,22 +278,33 @@ func TestPhase6APBLRelease(t *testing.T) {
 		}
 	}
 	base := root + "/teams/" + osTeam
-	room := do("member", "POST", base+"/rooms/faculty", map[string]string{}, 201)["id"].(string)
-	teamRoom := do("member", "POST", base+"/rooms/team", map[string]string{}, 201)["id"].(string)
-	do("member", "POST", "/conversations/"+teamRoom+"/messages", map[string]string{"client_message_id": "00000000-0000-7000-8000-000000000017", "body": "Coursework update"}, 201)
+	room := do("leader", "POST", base+"/rooms/faculty", map[string]string{}, 201)["id"].(string)
+	memberTeamRoom := do("member", "POST", base+"/rooms/team", map[string]string{}, 201)["id"].(string)
+	teamRoom := do("leader", "POST", base+"/rooms/team", map[string]string{}, 201)["id"].(string)
+	if teamRoom != memberTeamRoom {
+		t.Fatal("confirmed team members did not share the same team room")
+	}
+	do("leader", "POST", "/conversations/"+teamRoom+"/messages", map[string]string{"client_message_id": "00000000-0000-7000-8000-000000000017", "body": "Coursework update"}, 201)
 	do("faculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 200)
 	do("otherfaculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 404)
 	do("outsider", "GET", "/conversations/"+room+"/messages", nil, 404)
 	do("leader", "POST", base+"/idea", map[string]string{"idea": "Compare indexing strategies."}, 200)
 	do("faculty", "PUT", base+"/idea", map[string]string{"decision": "approved", "feedback": "Compare the query plans."}, 200)
 	for stage := 0; stage <= 3; stage++ {
-		do("faculty", "PUT", base+"/attendance", map[string]any{"student_id": actors["member"], "stage": stage, "present": true}, 200)
+		do("faculty", "PUT", base+"/attendance", map[string]any{"student_id": actors["leader"], "stage": stage, "present": true}, 200)
 	}
 	do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["coordinator"]}, 200)
 	do("faculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 404)
 	do("member", "GET", "/conversations/"+room+"/messages", nil, 404)
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "recruiter_discovery", "policy_version": "draft-1", "granted": true}, 400)
 	do("leader", "PATCH", "/me/profile", map[string]any{"display_name": "Leader", "academic": map[string]any{"course_of_study": "btech", "year": 2, "semester": 3, "section": "A1"}}, 200)
+	var retainedMemberships int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pbl_repository_members WHERE team_id=$1 AND user_id=$2`, osTeam, actors["leader"]).Scan(&retainedMemberships); err != nil {
+		t.Fatal(err)
+	}
+	if retainedMemberships != 1 {
+		t.Fatalf("submitted team leader lost PBL access after changing academic profile: membership=%d", retainedMemberships)
+	}
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "profile_discovery", "policy_version": "draft-1", "granted": true}, 200)
 	search := do("member", "GET", "/search?course_of_study=btech&year=2&semester=3&section=a1", nil, 200)["people"].([]any)
 	if len(search) != 1 {

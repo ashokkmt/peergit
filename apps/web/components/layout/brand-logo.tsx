@@ -49,12 +49,12 @@ function BrandWordmark({ stacked = false }: { stacked?: boolean }) {
   );
 }
 
-export function BrandLogo({ mark = false }: { mark?: boolean }) {
+export function BrandLogo({ mark = false, href = "/", ariaLabel = "PeerGit home" }: { mark?: boolean; href?: string; ariaLabel?: string }) {
   return (
     <a
       className="inline-flex flex-none items-center gap-2 no-underline rounded-sm"
-      href="/"
-      aria-label="PeerGit home"
+      href={href}
+      aria-label={ariaLabel}
     >
       <BrandMarkSvg width={24} height={28} />
       {!mark && <BrandWordmark />}

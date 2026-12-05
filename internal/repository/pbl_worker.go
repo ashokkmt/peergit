@@ -95,7 +95,7 @@ func (w *worker) provisionPBL(ctx context.Context, claim jobs.Claim) (string, er
 		COALESCE(n.source_repository_id,0),COALESCE(n.source_full_name,'')
 		FROM pbl_provisions n JOIN repositories r ON r.project_id=n.project_id AND r.college_id=n.college_id
 		WHERE n.team_id=$1 AND n.job_id=$2 AND n.college_id=$3 AND n.leader_id=$4
-		AND EXISTS(SELECT 1 FROM pbl_active_team_members m WHERE m.team_id=n.team_id AND m.user_id=n.leader_id)`,
+		AND EXISTS(SELECT 1 FROM pbl_repository_members m WHERE m.team_id=n.team_id AND m.user_id=n.leader_id)`,
 		payload.Team, claim.ID, claim.TenantID, claim.ActorID).
 		Scan(&project, &repository, &state, &source.InstallationID, &source.ID, &source.Name)
 	if err != nil {
@@ -180,7 +180,7 @@ func (w *worker) provisionPBL(ctx context.Context, claim jobs.Claim) (string, er
 		external_repository_id,owner_login,repository_name,default_branch,linked_by,sync_health,last_synced_at)
 		SELECT $1,$2,'forgejo',$3,$4,$5,$6,$7,$8,'healthy',clock_timestamp()
 		WHERE EXISTS(SELECT 1 FROM jobs WHERE id=$9 AND generation=$10 AND worker=$11 AND state='running' AND lease_until>clock_timestamp())
-		AND EXISTS(SELECT 1 FROM pbl_active_team_members m WHERE m.team_id=$12 AND m.user_id=$8)
+		AND EXISTS(SELECT 1 FROM pbl_repository_members m WHERE m.team_id=$12 AND m.user_id=$8)
 		AND EXISTS(SELECT 1 FROM pbl_provisions n WHERE n.team_id=$12 AND (n.source_installation_id IS NULL OR EXISTS(
 			SELECT 1 FROM github_installation_user_grants g JOIN github_installations i ON i.id=g.installation_id AND i.status='active'
 			WHERE g.installation_id=n.source_installation_id AND g.college_id=n.college_id AND g.user_id=n.leader_id AND g.revoked_at IS NULL)))
