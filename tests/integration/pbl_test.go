@@ -251,14 +251,14 @@ func TestPhase6APBLRelease(t *testing.T) {
 	do("faculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 404)
 	do("member", "GET", "/conversations/"+room+"/messages", nil, 404)
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "recruiter_discovery", "policy_version": "draft-1", "granted": true}, 400)
-	do("leader", "PATCH", "/me/profile", map[string]any{"display_name": "Leader", "academic": map[string]any{"course_of_study": "Computing", "year": 2, "semester": 3, "section": "A1"}}, 200)
+	do("leader", "PATCH", "/me/profile", map[string]any{"display_name": "Leader", "academic": map[string]any{"course_of_study": "btech", "year": 2, "semester": 3, "section": "A1"}}, 200)
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "profile_discovery", "policy_version": "draft-1", "granted": true}, 200)
-	search := do("member", "GET", "/search?course_of_study=computing&year=2&semester=3&section=a1", nil, 200)["people"].([]any)
+	search := do("member", "GET", "/search?course_of_study=btech&year=2&semester=3&section=a1", nil, 200)["people"].([]any)
 	if len(search) != 1 {
 		t.Fatalf("academic filter returned %d people, want 1", len(search))
 	}
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "profile_discovery", "policy_version": "draft-1", "granted": false}, 200)
-	search = do("member", "GET", "/search?course_of_study=computing&year=2&semester=3&section=a1", nil, 200)["people"].([]any)
+	search = do("member", "GET", "/search?course_of_study=btech&year=2&semester=3&section=a1", nil, 200)["people"].([]any)
 	if len(search) != 0 {
 		t.Fatal("discovery returned a student after consent revocation")
 	}
