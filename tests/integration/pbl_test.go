@@ -237,7 +237,8 @@ func TestPhase6APBLRelease(t *testing.T) {
 		base := root + "/teams/" + team
 		do("leader", "POST", base+"/rooms/team", map[string]string{}, 404)
 		pendingRepository := do("leader", "GET", base+"/repository", nil, 200)
-		if forge.URL != "" {
+		// Keep DBMS unprovisioned for the GitHub-copy scenario below.
+		if forge.URL != "" && subject == "OS" {
 			if pendingRepository["can_provision"] != true {
 				t.Fatal("eligible team leader could not provision a repository before confirmation")
 			}
@@ -264,6 +265,10 @@ func TestPhase6APBLRelease(t *testing.T) {
 			t.Fatal("PBL registrations could not be searched by student name")
 		}
 		do("coordinator", "PUT", base+"/confirm", map[string]any{}, 200)
+		if subject == "OS" {
+			// Link the accepted teammate in this fixture before testing team-only repository work.
+			execSQL(`UPDATE pbl_team_members SET user_id=$3 WHERE team_id=$1 AND roll_number=$2 AND user_id IS NULL`, team, "PRIVATE-002", actors["member"])
+		}
 		do("leader", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["faculty"]}, 403)
 		do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["otherfaculty"]}, 404)
 		do("coordinator", "PUT", base+"/faculty", map[string]string{"faculty_id": actors["faculty"]}, 200)
@@ -274,9 +279,12 @@ func TestPhase6APBLRelease(t *testing.T) {
 	}
 	base := root + "/teams/" + osTeam
 	room := do("leader", "POST", base+"/rooms/faculty", map[string]string{}, 201)["id"].(string)
+	memberTeamRoom := do("member", "POST", base+"/rooms/team", map[string]string{}, 201)["id"].(string)
 	teamRoom := do("leader", "POST", base+"/rooms/team", map[string]string{}, 201)["id"].(string)
+	if teamRoom != memberTeamRoom {
+		t.Fatal("confirmed team members did not share the same team room")
+	}
 	do("leader", "POST", "/conversations/"+teamRoom+"/messages", map[string]string{"client_message_id": "00000000-0000-7000-8000-000000000017", "body": "Coursework update"}, 201)
-	do("member", "POST", base+"/rooms/team", map[string]string{}, 404)
 	do("faculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 200)
 	do("otherfaculty", "GET", "/conversations/"+teamRoom+"/messages", nil, 404)
 	do("outsider", "GET", "/conversations/"+room+"/messages", nil, 404)
@@ -290,6 +298,13 @@ func TestPhase6APBLRelease(t *testing.T) {
 	do("member", "GET", "/conversations/"+room+"/messages", nil, 404)
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "recruiter_discovery", "policy_version": "draft-1", "granted": true}, 400)
 	do("leader", "PATCH", "/me/profile", map[string]any{"display_name": "Leader", "academic": map[string]any{"course_of_study": "btech", "year": 2, "semester": 3, "section": "A1"}}, 200)
+	var retainedMemberships int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pbl_repository_members WHERE team_id=$1 AND user_id=$2`, osTeam, actors["leader"]).Scan(&retainedMemberships); err != nil {
+		t.Fatal(err)
+	}
+	if retainedMemberships != 1 {
+		t.Fatalf("submitted team leader lost PBL access after changing academic profile: membership=%d", retainedMemberships)
+	}
 	do("leader", "PUT", "/me/consent", map[string]any{"purpose": "profile_discovery", "policy_version": "draft-1", "granted": true}, 200)
 	search := do("member", "GET", "/search?course_of_study=btech&year=2&semester=3&section=a1", nil, 200)["people"].([]any)
 	if len(search) != 1 {
