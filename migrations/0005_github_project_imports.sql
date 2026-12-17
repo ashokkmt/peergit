@@ -26,7 +26,7 @@ CREATE TABLE github_repository_authorization_states (
     state_hash bytea PRIMARY KEY CHECK (octet_length(state_hash)=32),
     college_id uuid NOT NULL,
     user_id uuid NOT NULL,
-    purpose text NOT NULL CHECK (purpose IN ('connect','import','link','pbl_copy')),
+    purpose text NOT NULL CHECK (purpose IN ('connect','import','link')),
     installation_id uuid NOT NULL,
     project_id uuid,
     external_repository_id bigint CHECK (external_repository_id>0),
@@ -36,7 +36,7 @@ CREATE TABLE github_repository_authorization_states (
     FOREIGN KEY (user_id,college_id) REFERENCES users(id,college_id) ON DELETE CASCADE,
     FOREIGN KEY (installation_id,college_id) REFERENCES github_installations(id,college_id) ON DELETE CASCADE,
     FOREIGN KEY (project_id,college_id) REFERENCES projects(id,college_id) ON DELETE CASCADE,
-    CHECK ((purpose='connect' AND external_repository_id IS NULL AND project_id IS NULL) OR (purpose='import' AND external_repository_id IS NOT NULL AND project_id IS NULL) OR (purpose='link' AND external_repository_id IS NULL AND project_id IS NOT NULL) OR (purpose='pbl_copy' AND external_repository_id IS NOT NULL AND project_id IS NOT NULL))
+    CHECK ((purpose='connect' AND external_repository_id IS NULL AND project_id IS NULL) OR (purpose='import' AND external_repository_id IS NOT NULL AND project_id IS NULL) OR (purpose='link' AND external_repository_id IS NOT NULL AND project_id IS NOT NULL))
 );
 CREATE INDEX github_repository_authorization_states_expiry_idx ON github_repository_authorization_states(expires_at);
 

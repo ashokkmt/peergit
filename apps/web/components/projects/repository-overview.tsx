@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PreviewBadge } from "@/components/layout/preview-banner";
 import { readApiEnvelope } from "@/lib/http";
 
 type Binding = {
@@ -537,21 +536,6 @@ export function RepositoryOverview({
                             .
                           </p>
 
-                          <div className="flex flex-col gap-1.5 p-4 border border-hairline rounded-xl bg-raised text-muted text-[13px] leading-[19px]">
-                            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                              <strong className="text-[13px] font-medium leading-[18px] text-link">
-                                {isIssue
-                                  ? "Qualified Pilot Preview (Native Issue Composer)"
-                                  : "Qualified Pilot Preview (Native PR Review & Merge)"}
-                              </strong>
-                              <PreviewBadge phase="Stage B1" />
-                            </div>
-                            <span>
-                              {isIssue
-                                ? "For PeerGit-hosted repositories, team members can reply, label, and close/reopen issues directly here."
-                                : "Native Conversation, Commits, Changes diff, and branch-protected merge rules activate in Stage B1."}
-                            </span>
-                          </div>
                         </article>
                       ) : (
                         <div className={cardClass}>

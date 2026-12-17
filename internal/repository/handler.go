@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -22,39 +21,29 @@ import (
 	"peergit/internal/platform/errormanager"
 	"peergit/internal/platform/http/response"
 	"peergit/internal/platform/jobs"
-	"peergit/internal/platform/storage"
 )
-
-const maxArchiveBytes int64 = 100 << 20
 
 type AppConfig struct {
 	ID, Slug, WebhookSecret, Origin                    string
 	OAuthClientID, OAuthClientSecret, OAuthRedirectURL string
 	OAuthAuthorizeURL, OAuthTokenURL, APIURL           string
 	PrivateKey                                         []byte
-	Forge                                              ForgeConfig
 }
 
 type Handler struct {
-	pool         *pgxpool.Pool
-	auth         *identity.Handler
-	api          *github.Client
-	store        *storage.Store
-	app          AppConfig
-	forge        ForgeConfig
-	pblTransfers chan struct{}
-	log          *slog.Logger
-	err          *errormanager.Manager
+	pool *pgxpool.Pool
+	auth *identity.Handler
+	api  *github.Client
+	app  AppConfig
+	err  *errormanager.Manager
 }
 
-func NewHandler(pool *pgxpool.Pool, auth *identity.Handler, api *github.Client, store *storage.Store, app AppConfig, logger *slog.Logger, errors *errormanager.Manager) *Handler {
-	return &Handler{pool: pool, auth: auth, api: api, store: store, app: app, forge: app.Forge, pblTransfers: make(chan struct{}, 4), log: logger, err: errors}
+func NewHandler(pool *pgxpool.Pool, auth *identity.Handler, api *github.Client, app AppConfig, errors *errormanager.Manager) *Handler {
+	return &Handler{pool: pool, auth: auth, api: api, app: app, err: errors}
 }
 
 func (h *Handler) Register(r chi.Router) {
 	r.Post("/github/webhooks", h.webhook)
-	r.HandleFunc("/pbl/git/{repository}/*", h.pblGit)
-	r.Post("/pbl/forgejo/webhooks", h.pblWebhook)
 	r.Group(func(private chi.Router) {
 		private.Use(h.auth.Middleware)
 		private.With(h.auth.StudentOnly, h.auth.RequireCSRF).Post("/github/installations/start", h.startAccountInstallation)
@@ -76,8 +65,6 @@ func (h *Handler) Register(r chi.Router) {
 		private.Get("/projects/{id}/repository/history", h.repositoryHistory)
 		private.Get("/projects/{id}/repository/commit", h.repositoryCommit)
 		private.Get("/projects/{id}/repository/file", h.repositoryFile)
-
-		h.registerPBL(private)
 	})
 }
 
@@ -172,23 +159,6 @@ func (h *Handler) projectRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = response.OK(w, map[string]any{"repository": binding, "contributions": contributions})
-}
-
-func (h *Handler) serveSnapshotFile(w http.ResponseWriter, r *http.Request, key, sha string) {
-	body, err := h.store.Open(r.Context(), key)
-	if err != nil {
-		h.err.Handle(w, r, err)
-		return
-	}
-	defer body.Close()
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="peergit-`+sha[:12]+`.tar.gz"`)
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "sandbox")
-	if _, err = io.Copy(w, body); err != nil {
-		h.err.Report(r, err)
-	}
 }
 
 func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {

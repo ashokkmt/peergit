@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,10 +21,10 @@ import (
 	"peergit/migrations"
 )
 
-func TestPhase6BSnapshotBoundaryAndRepositoryTenantContracts(t *testing.T) {
+func TestRepositoryTenantContracts(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("set TEST_DATABASE_URL to run Phase 6B repository authority constraints")
+		t.Skip("set TEST_DATABASE_URL to run repository authority constraints")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -33,7 +32,7 @@ func TestPhase6BSnapshotBoundaryAndRepositoryTenantContracts(t *testing.T) {
 	if err := migrations.Apply(ctx, pool, migrations.Files); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	var college, user, project, installation, repository, binding string
+	var college, user, project, installation, repository string
 	if err := pool.QueryRow(ctx, `INSERT INTO colleges(slug,name) VALUES('phase4-schema-test','Phase 4 Schema Test') RETURNING id::text`).Scan(&college); err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +70,8 @@ func TestPhase6BSnapshotBoundaryAndRepositoryTenantContracts(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO repositories(college_id,project_id,created_by) VALUES($1,$2,$3) RETURNING id::text`, college, project, user).Scan(&repository); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO repository_bindings(college_id,repository_id,installation_id,external_repository_id,owner_login,repository_name,default_branch,visibility,linked_by) VALUES($1,$2,$3,41003,'fixture','repo','main','private',$4) RETURNING id::text`, college, repository, installation, user).Scan(&binding); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO repository_bindings(college_id,repository_id,installation_id,external_repository_id,owner_login,repository_name,default_branch,visibility,linked_by) VALUES($1,$2,$3,41003,'fixture','repo','main','private',$4)`, college, repository, installation, user); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO repository_snapshots(college_id,team_id,project_id,repository_id,binding_id,binding_provider,requested_by,idempotency_key,request_hash,requested_ref,commit_sha,membership_snapshot) VALUES($1,uuidv7(),$2,$3,$4,'forgejo',$5,'ordinary-receipt',decode(repeat('00',32),'hex'),'main',repeat('a',40),'[]'::jsonb)`, college, project, repository, binding, user); err == nil {
-		t.Fatal("ordinary GitHub binding created a PBL snapshot")
 	}
 	var otherCollege, otherUser, otherInstallation string
 	if err := pool.QueryRow(ctx, `INSERT INTO colleges(slug,name) VALUES('phase4-other-test','Phase 4 Other Test') RETURNING id::text`).Scan(&otherCollege); err != nil {
@@ -181,7 +177,7 @@ func TestPhase4CommitReplayAddsOnlyNewCommits(t *testing.T) {
 	}
 	privateKey := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 	api := &github.Client{HTTP: provider.Client(), API: provider.URL}
-	handler := repository.JobHandlers(pool, api, "43000", privateKey, nil, slog.New(slog.NewTextHandler(os.Stderr, nil)))["github_reconcile"]
+	handler := repository.JobHandlers(pool, api, "43000", privateKey)["github_reconcile"]
 	claim := jobs.Claim{Payload: json.RawMessage(fmt.Sprintf(`{"binding_id":%q}`, binding))}
 	reconcile := func(want int) {
 		t.Helper()

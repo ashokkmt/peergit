@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PreviewBadge } from "@/components/layout/preview-banner";
 import { readApiEnvelope } from "@/lib/http";
 
 type Repository = {
@@ -135,7 +134,7 @@ export function GitHubImports({ csrf }: { csrf: string }) {
         : "";
       if (
         !window.confirm(
-          `Revoke this PeerGit connection? Its ordinary imported projects will disappear immediately. Their project details and synchronized GitHub activity remain recoverable for 30 days, then are permanently deleted. PBL copies hosted on PeerGit are independent of this connection.${titles}\n\nThis does not uninstall the GitHub App.`,
+          `Revoke this PeerGit connection? Its ordinary imported projects will disappear immediately. Their project details and synchronized GitHub activity remain recoverable for 30 days, then are permanently deleted.${titles}\n\nThis does not uninstall the GitHub App.`,
         )
       ) {
         setBusy(false);
@@ -407,33 +406,6 @@ export function GitHubImports({ csrf }: { csrf: string }) {
           Repository administration and installation access are checked again by GitHub when the
           import completes.
         </p>
-      </section>
-
-      <section className={`${cardClass} gap-3`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <span className="text-xs font-medium leading-4 text-link">
-              Qualified Pilot (Stage B1)
-            </span>
-            <h2 className="text-[18px] font-semibold leading-6 tracking-[-0.005em] mt-0.5 mb-0">
-              Scoped HTTPS Git credentials
-            </h2>
-          </div>
-          <PreviewBadge phase="Stage B1" />
-        </div>
-        <div className="min-w-0 max-w-full bg-canvas border border-hairline rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="font-mono text-[13px] leading-[19px] m-0">
-              pg_tok_northgate_9a4c••••••••
-            </p>
-            <p className="text-[13px] leading-[19px] text-muted mt-1 mb-0">
-              Sample credential preview · Expires 30 days after issue
-            </p>
-          </div>
-          <button type="button" className={compactSecondaryBtn} disabled>
-            Generate credential
-          </button>
-        </div>
       </section>
     </section>
   );

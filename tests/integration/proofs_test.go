@@ -39,7 +39,7 @@ func TestPlatformMigrationsAndDurableWork(t *testing.T) {
 	if err := migrations.Apply(ctx, pool, migrations.Files); err != nil {
 		t.Fatalf("repeat migrations: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET checksum=repeat('0',64) WHERE version='0004_identity_campus_media.sql'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE schema_migrations SET checksum=repeat('0',64) WHERE version='0002_identity_campus_media.sql'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrations.Apply(ctx, pool, migrations.Files); err == nil || !strings.Contains(err.Error(), "checksum changed") {
@@ -52,6 +52,22 @@ func TestPlatformMigrationsAndDurableWork(t *testing.T) {
 	var migrationCount int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&migrationCount); err != nil || migrationCount != len(migrationFiles) {
 		t.Fatalf("migration history count=%d err=%v, want %d", migrationCount, err, len(migrationFiles))
+	}
+
+	for i, file := range migrationFiles {
+		if !strings.HasPrefix(file, fmt.Sprintf("%04d_", i+1)) {
+			t.Fatalf("migration %q is out of sequence", file)
+		}
+	}
+	var retiredObjects int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+		WHERE n.nspname=current_schema() AND (c.relname ~ '^pbl_' OR c.relname='repository_snapshots')`).Scan(&retiredObjects); err != nil || retiredObjects != 0 {
+		t.Fatalf("retired academic and repository schema objects=%d err=%v", retiredObjects, err)
+	}
+	var deadlineIndex string
+	if err := pool.QueryRow(ctx, `SELECT pg_get_expr(indpred, indrelid) FROM pg_index WHERE indexrelid='jobs_deadline_idx'::regclass`).Scan(&deadlineIndex); err != nil ||
+		!strings.Contains(deadlineIndex, "deadline_at IS NOT NULL") || !strings.Contains(deadlineIndex, "'ready'") || !strings.Contains(deadlineIndex, "'running'") {
+		t.Fatalf("jobs deadline index predicate=%q err=%v", deadlineIndex, err)
 	}
 
 	queue := jobs.Queue{Pool: pool}
@@ -146,6 +162,17 @@ func TestPlatformMigrationsAndDurableWork(t *testing.T) {
 	if err := transaction.Commit(ctx); err != nil || atomicJobID == "" {
 		t.Fatalf("atomic idempotency/job transaction failed: id=%q err=%v", atomicJobID, err)
 	}
+	linkedJob, err := queue.EnqueueJob(ctx, tenant, actor, "requested-work", "with-idempotency", strings.Repeat("a", 64), "requested", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var linked, standalone bool
+	if err := pool.QueryRow(ctx, `SELECT
+		EXISTS(SELECT 1 FROM jobs j JOIN request_idempotency r ON r.id=j.idempotency_id WHERE j.id=$1),
+		EXISTS(SELECT 1 FROM jobs WHERE id=$2 AND idempotency_id IS NULL)`, linkedJob, id).Scan(&linked, &standalone); err != nil || !linked || !standalone {
+		t.Fatalf("request linked job=%t standalone job=%t err=%v", linked, standalone, err)
+	}
+
 	first, err := queue.ClaimTypes(ctx, "worker-a", 30*time.Millisecond, []string{"integration"})
 	if err != nil {
 		t.Fatal(err)

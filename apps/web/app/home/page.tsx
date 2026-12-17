@@ -22,8 +22,8 @@ const actionItems = [
     cta: "Open messages →",
   },
   {
-    title: "Courses & PBL",
-    description: "Review academic assignments and manage PBL checkpoint evidence.",
+    title: "Courses & assignments",
+    description: "Review course schedules and assignment briefs.",
     href: "/academics",
     cta: "Open academic work →",
   },

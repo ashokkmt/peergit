@@ -211,9 +211,11 @@ func TestPhase8GovernanceModerationAppealsAndIncidentScope(t *testing.T) {
 	if got := do("admin", http.MethodPost, "/admin/governance/privacy-requests/"+deletionEnvelope.Data.ID+"/decision", map[string]string{"decision": "approved", "reason": "Queue policy review and retention classification."}); got.Code != http.StatusOK {
 		t.Fatalf("deletion review: %d %s", got.Code, got.Body.String())
 	}
-	var ledgerCount int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM privacy_deletion_ledger WHERE request_id=$1 AND state='pending'`, deletionEnvelope.Data.ID).Scan(&ledgerCount); err != nil || ledgerCount != 6 {
-		t.Fatalf("deletion ledger entries=%d err=%v", ledgerCount, err)
+	var ledgerClasses string
+	if err := pool.QueryRow(ctx, `SELECT string_agg(data_class, ',' ORDER BY data_class)
+		FROM privacy_deletion_ledger WHERE request_id=$1 AND state='pending'`, deletionEnvelope.Data.ID).Scan(&ledgerClasses); err != nil ||
+		ledgerClasses != "activity,backup,media,portfolio,profile" {
+		t.Fatalf("deletion ledger classes=%q err=%v", ledgerClasses, err)
 	}
 	if got := do("admin", http.MethodPost, "/admin/governance/privacy-requests/"+deletionEnvelope.Data.ID+"/execute", map[string]any{}); got.Code != http.StatusOK {
 		t.Fatalf("execute approved deletion: %d %s", got.Code, got.Body.String())
@@ -326,6 +328,22 @@ func TestPhase8GovernanceModerationAppealsAndIncidentScope(t *testing.T) {
 	}
 	if got := do("reviewer", http.MethodGet, "/campus/reports/export-grants/"+exportGrantID+".csv", nil); got.Code != http.StatusConflict || !bytes.Contains(got.Body.Bytes(), []byte("aggregate_suppressed")) {
 		t.Fatalf("suppressed export download: %d %s", got.Code, got.Body.String())
+	}
+	if _, err := pool.Exec(ctx, `WITH added AS (
+		INSERT INTO users(college_id,email,email_normalized,display_name,handle,account_type)
+			SELECT $1,'report-'||n||'@fixture.test','report-'||n||'@fixture.test','Report Student '||n,'report_student_'||n,'campus'
+			FROM generate_series(1,5) n RETURNING college_id,id
+		)
+		INSERT INTO academic_enrollments(college_id,cohort_id,user_id) SELECT college_id,$2,id FROM added`, college, cohortID); err != nil {
+		t.Fatal(err)
+	}
+	if got := do("admin", http.MethodGet, "/campus/reports/summary", nil); got.Code != http.StatusOK ||
+		!bytes.Contains(got.Body.Bytes(), []byte(`"projects":`)) || bytes.Contains(got.Body.Bytes(), []byte(`"pbl_teams":`)) {
+		t.Fatalf("reportable cohort summary: %d %s", got.Code, got.Body.String())
+	}
+	if got := do("reviewer", http.MethodGet, "/campus/reports/export-grants/"+exportGrantID+".csv", nil); got.Code != http.StatusOK ||
+		!bytes.HasPrefix(got.Body.Bytes(), []byte("course,term,cohort,active_students,projects\n")) {
+		t.Fatalf("cohort export download: %d %s", got.Code, got.Body.String())
 	}
 	if _, err := pool.Exec(ctx, `UPDATE institutional_export_grants SET expires_at=now()-interval '1 second' WHERE id=$1`, exportGrantID); err != nil {
 		t.Fatal(err)

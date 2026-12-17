@@ -35,13 +35,11 @@ CREATE TABLE repositories (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     college_id uuid NOT NULL,
     project_id uuid NOT NULL UNIQUE,
-    project_context text NOT NULL DEFAULT 'ordinary',
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (id,college_id),
-    UNIQUE (id,college_id,project_context),
-    FOREIGN KEY (project_id,college_id,project_context) REFERENCES projects(id,college_id,project_context) ON DELETE CASCADE,
+    FOREIGN KEY (project_id,college_id) REFERENCES projects(id,college_id) ON DELETE CASCADE,
     FOREIGN KEY (created_by,college_id) REFERENCES users(id,college_id)
 );
 
@@ -49,10 +47,8 @@ CREATE TABLE repository_bindings (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     college_id uuid NOT NULL,
     repository_id uuid NOT NULL,
-    installation_id uuid,
-    provider text NOT NULL DEFAULT 'github' CHECK (provider IN ('github','forgejo')),
-    forge_instance text,
-    project_context text GENERATED ALWAYS AS (CASE WHEN provider='forgejo' THEN 'pbl' ELSE 'ordinary' END) STORED,
+    installation_id uuid NOT NULL,
+    provider text NOT NULL DEFAULT 'github' CHECK (provider='github'),
     external_repository_id bigint NOT NULL CHECK (external_repository_id>0),
     owner_login text NOT NULL CHECK (length(owner_login) BETWEEN 1 AND 100),
     repository_name text NOT NULL CHECK (length(repository_name) BETWEEN 1 AND 100),
@@ -67,15 +63,11 @@ CREATE TABLE repository_bindings (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (id,repository_id,college_id),
-    UNIQUE (id,repository_id,college_id,provider),
-    FOREIGN KEY (repository_id,college_id,project_context) REFERENCES repositories(id,college_id,project_context) ON DELETE CASCADE,
+    FOREIGN KEY (repository_id,college_id) REFERENCES repositories(id,college_id) ON DELETE CASCADE,
     FOREIGN KEY (installation_id,college_id) REFERENCES github_installations(id,college_id) ON DELETE CASCADE,
-    FOREIGN KEY (linked_by,college_id) REFERENCES users(id,college_id),
-    CHECK ((provider='github' AND installation_id IS NOT NULL AND forge_instance IS NULL) OR
-           (provider='forgejo' AND installation_id IS NULL AND forge_instance IS NOT NULL AND visibility='private'))
+    FOREIGN KEY (linked_by,college_id) REFERENCES users(id,college_id)
 );
 CREATE UNIQUE INDEX repository_bindings_one_current_idx ON repository_bindings(repository_id) WHERE is_current;
-CREATE UNIQUE INDEX repository_bindings_forge_uidx ON repository_bindings(forge_instance,external_repository_id) WHERE provider='forgejo';
 CREATE INDEX repository_bindings_tenant_idx ON repository_bindings(college_id,repository_id,access_state);
 
 CREATE TABLE github_webhook_deliveries (
@@ -146,42 +138,6 @@ CREATE TABLE contribution_observations (
 );
 CREATE INDEX contribution_observations_recent_idx ON contribution_observations(college_id,repository_id,observed_at DESC);
 
-CREATE TABLE repository_snapshots (
-    id uuid PRIMARY KEY DEFAULT uuidv7(),
-    college_id uuid NOT NULL,
-    team_id uuid NOT NULL,
-    project_id uuid NOT NULL,
-    repository_id uuid NOT NULL,
-    binding_id uuid NOT NULL,
-    binding_provider text NOT NULL DEFAULT 'forgejo' CHECK (binding_provider='forgejo'),
-    requested_by uuid NOT NULL,
-    idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
-    request_hash bytea NOT NULL CHECK (octet_length(request_hash)=32),
-    requested_ref text NOT NULL CHECK (length(requested_ref) BETWEEN 1 AND 255),
-    commit_sha text NOT NULL CHECK (commit_sha ~ '^[a-f0-9]{40}$'),
-    canonical_commit_id text GENERATED ALWAYS AS ('git:sha1:'||commit_sha) STORED,
-    receipt_at timestamptz NOT NULL DEFAULT now(),
-    membership_snapshot jsonb NOT NULL CHECK (jsonb_typeof(membership_snapshot)='array'),
-    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','capturing','verified','failed')),
-    attempt_generation bigint NOT NULL DEFAULT 0 CHECK (attempt_generation>=0),
-    object_key text,
-    archive_bytes bigint CHECK (archive_bytes>=0),
-    archive_sha256 text CHECK (archive_sha256 ~ '^[a-f0-9]{64}$'),
-    capture_started_at timestamptz,
-    verified_at timestamptz,
-    failure_code text,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (college_id,requested_by,idempotency_key),
-    UNIQUE (id,college_id),
-    UNIQUE (id,project_id,college_id),
-    UNIQUE (id,team_id,project_id,college_id),
-    FOREIGN KEY (project_id,college_id) REFERENCES projects(id,college_id) ON DELETE CASCADE,
-    FOREIGN KEY (repository_id,college_id) REFERENCES repositories(id,college_id) ON DELETE CASCADE,
-    FOREIGN KEY (binding_id,repository_id,college_id,binding_provider) REFERENCES repository_bindings(id,repository_id,college_id,provider) ON DELETE RESTRICT,
-    FOREIGN KEY (requested_by,college_id) REFERENCES users(id,college_id),
-    CHECK ((state='verified')=(object_key IS NOT NULL AND archive_bytes IS NOT NULL AND archive_sha256 IS NOT NULL AND verified_at IS NOT NULL))
-);
 CREATE FUNCTION touch_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     NEW.updated_at=clock_timestamp();
@@ -192,4 +148,3 @@ $$;
 CREATE TRIGGER github_installations_updated_at BEFORE UPDATE ON github_installations FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER repositories_updated_at BEFORE UPDATE ON repositories FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER repository_bindings_updated_at BEFORE UPDATE ON repository_bindings FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
-CREATE TRIGGER repository_snapshots_updated_at BEFORE UPDATE ON repository_snapshots FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

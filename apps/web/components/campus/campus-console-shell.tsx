@@ -7,7 +7,6 @@ import { AppearanceControl } from "@/components/layout/appearance-control";
 const consoleLinks = [
   ["/campus/overview", "Overview"],
   ["/admin/campus-reviews", "Verification"],
-  ["/campus/pbl", "PBL audit"],
   ["/campus/reports", "Reports & governance"],
   ["/preview", "Design previews"],
 ] as const;

@@ -27,5 +27,5 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('tests/e2e/package-lock.json') }}
-      - name: Run the shared suite with disposable PostgreSQL and Forgejo
+      - name: Run the shared suite with disposable PostgreSQL and browser services
         run: node scripts/test.mjs

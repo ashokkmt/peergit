@@ -14,11 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"peergit/internal/github"
 	"peergit/internal/platform/jobs"
-	"peergit/internal/platform/storage"
 )
 
-func JobHandlers(pool *pgxpool.Pool, api *github.Client, appID string, privateKey []byte, store *storage.Store, logger *slog.Logger) map[string]jobs.Handler {
-	w := &worker{pool: pool, api: api, appID: appID, privateKey: privateKey, store: store, logger: logger}
+func JobHandlers(pool *pgxpool.Pool, api *github.Client, appID string, privateKey []byte) map[string]jobs.Handler {
+	w := &worker{pool: pool, api: api, appID: appID, privateKey: privateKey}
 	return map[string]jobs.Handler{
 		"github_webhook":   w.webhook,
 		"github_reconcile": w.reconcile,
@@ -27,20 +26,14 @@ func JobHandlers(pool *pgxpool.Pool, api *github.Client, appID string, privateKe
 }
 
 type worker struct {
-	forge      ForgeConfig
 	pool       *pgxpool.Pool
 	api        *github.Client
 	appID      string
 	privateKey []byte
-	store      *storage.Store
-	logger     *slog.Logger
 }
 
 type bindingJob struct {
 	BindingID string `json:"binding_id"`
-}
-type snapshotJob struct {
-	SnapshotID string `json:"snapshot_id"`
 }
 type webhookJob struct {
 	DeliveryID string `json:"delivery_id"`
@@ -357,51 +350,6 @@ func (w *worker) saveCommit(ctx context.Context, bindingID string, commit github
 	if _, err = tx.Exec(ctx, `INSERT INTO contribution_observations(college_id,repository_id,binding_id,contribution_id,observation_hash,data)
 		VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(binding_id,contribution_id,observation_hash) DO NOTHING`, collegeID, repositoryID, bindingID, contributionID, digest[:], data); err != nil {
 		return err
-	}
-	return tx.Commit(ctx)
-}
-
-func (w *worker) beginCapture(ctx context.Context, c jobs.Claim, snapshotID string) error {
-	tx, err := w.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var yes bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND worker=$2 AND generation=$3 AND state='running' AND lease_until>clock_timestamp())`, c.ID, c.Worker, c.Generation).Scan(&yes); err != nil {
-		return err
-	}
-	if !yes {
-		return jobs.ErrStale
-	}
-	_, err = tx.Exec(ctx, `UPDATE repository_snapshots s SET state='capturing',attempt_generation=$2,capture_started_at=clock_timestamp(),failure_code=NULL WHERE s.id=$1 AND s.state<>'verified' AND s.attempt_generation<$2 AND EXISTS(SELECT 1 FROM pbl_checkpoints p JOIN pbl_teams t ON t.id=p.team_id AND t.project_id=p.project_id AND t.college_id=p.college_id WHERE p.snapshot_id=s.id AND t.confirmed_at IS NOT NULL) AND EXISTS(SELECT 1 FROM repository_bindings b WHERE b.id=s.binding_id AND b.repository_id=s.repository_id AND b.college_id=s.college_id AND b.provider='forgejo')`, snapshotID, c.Generation)
-	if err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-func (w *worker) failCapture(ctx context.Context, c jobs.Claim, snapshotID, code string) {
-	_, _ = w.pool.Exec(ctx, `UPDATE repository_snapshots s SET state='failed',failure_code=$3 WHERE s.id=$1 AND s.attempt_generation=$2 AND s.state='capturing' AND EXISTS(SELECT 1 FROM pbl_checkpoints p WHERE p.snapshot_id=s.id) AND EXISTS(SELECT 1 FROM repository_bindings b WHERE b.id=s.binding_id AND b.repository_id=s.repository_id AND b.college_id=s.college_id AND b.provider='forgejo')`, snapshotID, c.Generation, code)
-}
-func (w *worker) finishCapture(ctx context.Context, c jobs.Claim, snapshotID string, receipt storage.Receipt) error {
-	tx, err := w.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var yes bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND worker=$2 AND generation=$3 AND state='running' AND lease_until>clock_timestamp())`, c.ID, c.Worker, c.Generation).Scan(&yes); err != nil {
-		return err
-	}
-	if !yes {
-		return jobs.ErrStale
-	}
-	tag, err := tx.Exec(ctx, `UPDATE repository_snapshots s SET state='verified',object_key=$3,archive_bytes=$4,archive_sha256=$5,verified_at=clock_timestamp(),failure_code=NULL WHERE s.id=$1 AND s.attempt_generation=$2 AND s.state='capturing' AND EXISTS(SELECT 1 FROM pbl_checkpoints c JOIN pbl_teams t ON t.id=c.team_id AND t.project_id=c.project_id AND t.college_id=c.college_id WHERE c.snapshot_id=s.id AND t.confirmed_at IS NOT NULL) AND EXISTS(SELECT 1 FROM repository_bindings b WHERE b.id=s.binding_id AND b.repository_id=s.repository_id AND b.college_id=s.college_id AND b.provider='forgejo')`, snapshotID, c.Generation, receipt.Key, receipt.Bytes, receipt.SHA256)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return jobs.ErrStale
 	}
 	return tx.Commit(ctx)
 }

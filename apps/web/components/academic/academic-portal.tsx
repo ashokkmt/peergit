@@ -9,8 +9,7 @@ type Section = "faculty" | "academics" | "programs";
 type Item = Record<string, unknown>;
 
 const links = [
-  ["/academics", "Courses & PBL"],
-  ["/academics/pbl", "PBL teams"],
+  ["/academics", "Courses & assignments"],
   ["/programs", "Programs"],
 ] as const;
 
@@ -198,11 +197,9 @@ function Panel({
 export function AcademicPortal({
   section,
   staff = false,
-  pblCoordinator = false,
 }: {
   section: Section;
   staff?: boolean;
-  pblCoordinator?: boolean;
 }) {
   const [data, setData] = useState<Record<string, unknown>>({});
   const [status, setStatus] = useState("Loading your campus workspace…");
@@ -237,7 +234,6 @@ export function AcademicPortal({
           "/academic/faculty",
           "/academic/projects",
           "/academic/digest",
-          "/academic/pbl",
         ],
         academics: [
           "/academic/terms",
@@ -406,21 +402,6 @@ export function AcademicPortal({
         };
       }
     | undefined;
-  const pblData = data["/academic/pbl"] as
-    | {
-        offerings?: { id?: string; course_code?: string; course?: string; term?: string }[];
-        teams?: {
-          id: string;
-          offering_id?: string;
-          title: string;
-          confirmed?: boolean;
-          can_review?: boolean;
-          members?: { id: string }[];
-          checkpoints?: { stage: number; sha: string; capture_state: string }[];
-        }[];
-      }
-    | undefined;
-  const assignedPblTeams = (pblData?.teams ?? []).filter((t) => t.can_review);
   const canTeach = staff;
   const filteredCohorts = cohorts.filter((cohort) => {
     if (selectedCourseCode && text(cohort, "course_code") !== selectedCourseCode) return false;
@@ -470,18 +451,9 @@ export function AcademicPortal({
               </select>
             </label>
           </div>
-          {pblCoordinator ? (
-            <a
-              href="/faculty/pbl"
-              className="inline-flex min-h-9 items-center rounded-lg border border-primary bg-primary px-3 py-1.5 text-[13px] font-semibold text-on-primary no-underline hover:opacity-90"
-            >
-              Open PBL coordination
-            </a>
-          ) : (
-            <span className="text-xs font-medium text-muted">
-              Scoped to your assigned courses &amp; campus context
-            </span>
-          )}
+          <span className="text-xs font-medium text-muted">
+            Scoped to your assigned courses &amp; campus context
+          </span>
         </div>
       )}
 
@@ -557,13 +529,13 @@ export function AcademicPortal({
         {section === "faculty" && (
           <div className="grid min-w-0 gap-6">
             <Panel
-              title="Due next"
-              description="Assigned PBL teams, commit evidence, and cohorts scoped to your course & term spine."
+              title="Course cohorts"
+              description="Cohorts for your assigned courses and terms."
             >
-              {assignedPblTeams.length === 0 && filteredCohorts.length === 0 ? (
+              {filteredCohorts.length === 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-control bg-canvas p-4">
                   <p className="m-0 text-sm text-muted">
-                    No assigned PBL teams or course cohorts match this filter yet.
+                    No course cohorts match this filter.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <a
@@ -572,74 +544,10 @@ export function AcademicPortal({
                     >
                       Open Programs &amp; reviews
                     </a>
-                    <a
-                      href="/faculty/reviews"
-                      className="inline-flex min-h-9 items-center rounded-lg border border-control bg-surface px-3 py-1.5 text-[13px] font-medium text-on-surface no-underline hover:bg-raised"
-                    >
-                      Assigned PBL teams
-                    </a>
                   </div>
                 </div>
               ) : (
                 <div className="grid gap-3">
-                  {assignedPblTeams.length > 0 && (
-                    <div className="overflow-x-auto rounded-xl border border-hairline bg-canvas">
-                      <table className="w-full min-w-[540px] border-collapse text-left text-sm">
-                        <thead>
-                          <tr className="border-b border-hairline bg-surface text-xs font-semibold text-muted">
-                            <th className="px-4 py-2.5">Team</th>
-                            <th className="px-4 py-2.5">Course / term</th>
-                            <th className="px-4 py-2.5">Checkpoint state</th>
-                            <th className="px-4 py-2.5 text-right">Next action</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-hairline">
-                          {assignedPblTeams.map((team) => {
-                            const off = (pblData?.offerings ?? []).find(
-                              (o) => o.id === team.offering_id,
-                            );
-                            const latest = team.checkpoints?.[team.checkpoints.length - 1];
-                            return (
-                              <tr key={team.id}>
-                                <td className="px-4 py-3 font-medium text-on-surface">
-                                  <div>{team.title}</div>
-                                  <div className="text-xs font-normal text-muted">
-                                    {team.members?.length ?? 0} members
-                                  </div>
-                                </td>
-                                <td className="px-4 py-3 text-xs text-muted">
-                                  {[off?.course_code, off?.term].filter(Boolean).join(" · ") || "—"}
-                                </td>
-                                <td className="px-4 py-3 text-xs">
-                                  {latest ? (
-                                    <div className="grid gap-0.5">
-                                      <code className="font-mono text-on-surface">
-                                        {latest.sha.slice(0, 7)}
-                                      </code>
-                                      <span className="text-muted">
-                                        {latest.capture_state}
-                                      </span>
-                                    </div>
-                                  ) : (
-                                    <span className="text-muted">No checkpoint submitted</span>
-                                  )}
-                                </td>
-                                <td className="px-4 py-3 text-right">
-                                  <a
-                                    href="/faculty/reviews"
-                                    className="inline-flex min-h-8 items-center rounded-lg border border-control bg-surface px-3 py-1 text-xs font-medium text-on-surface no-underline hover:bg-raised"
-                                  >
-                                    Review
-                                  </a>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
                   {filteredCohorts.length > 0 && (
                     <ItemList
                       items={filteredCohorts}
@@ -827,7 +735,7 @@ export function AcademicPortal({
 
             <Panel
               title="Course assignments"
-              description="Review assignment briefs and deadlines. Repository snapshots and assessment receipts are reserved for PBL checkpoints."
+              description="Review assignment briefs and deadlines."
             >
               {canTeach && (
                 <form
@@ -847,7 +755,7 @@ export function AcademicPortal({
                   <Field
                     name="title"
                     label="Assignment title"
-                    placeholder="Project checkpoint 1"
+                    placeholder="Project brief"
                     required
                     maxLength={160}
                   />

@@ -14,8 +14,8 @@ const workflowCards = [
   ],
   [
     "3 · Review evidence",
-    "PBL checkpoint receipts",
-    "Inspect authorized PBL snapshots with coverage and freshness labels.",
+    "Project and program outcomes",
+    "Review program outcomes and current project activity within your campus scope.",
   ],
   [
     "4 · Share outcomes",
@@ -65,7 +65,7 @@ export default function InstitutesPage() {
           </h1>
           <p className="text-base leading-6 text-muted m-0">
             Colleges operate a separate workspace scoped strictly to their tenant. PeerGit surfaces
-            PBL checkpoint evidence and coverage gaps without productivity scores or automatic grades.
+            project activity and program outcomes within the viewer’s permissions.
           </p>
           <div className="pt-1.5">
             <a
@@ -123,8 +123,7 @@ export default function InstitutesPage() {
           </div>
           <p className="text-[13px] leading-[19px] text-muted m-0">
             Signals support a conversation; they do not grade a student. Authorized reviewers
-            consider off-platform work and context alongside current GitHub activity and PBL
-            checkpoint snapshots.
+            consider off-platform work and context alongside current GitHub activity and program outcomes.
           </p>
         </section>
       </main>

@@ -50,7 +50,6 @@ func (h *Handler) listStaff(w http.ResponseWriter, r *http.Request) {
 	err := h.pool.QueryRow(r.Context(), `SELECT COALESCE(jsonb_agg(to_jsonb(item) ORDER BY item.display_name,item.id),'[]'::jsonb)
 		FROM (SELECT u.id,u.display_name,u.email_normalized AS email,f.title,o.name AS department,
 			CASE WHEN u.email_verified_at IS NULL THEN 'invited' WHEN f.status='active' AND sc.password_hash IS NULL THEN 'reset pending' ELSE f.status END AS status,
-			EXISTS(SELECT 1 FROM campus_roles cr WHERE cr.college_id=u.college_id AND cr.user_id=u.id AND cr.role='pbl_coordinator') AS coordinator,
 			CASE WHEN link.id IS NULL THEN ''
 				WHEN link.closed_at IS NOT NULL THEN 'closed'
 				WHEN link.expires_at<=now() THEN 'expired'
@@ -200,11 +199,6 @@ func (h *Handler) staffAction(w http.ResponseWriter, r *http.Request) {
 		}
 	case in.Action == "reactivate" && verified && status == "suspended":
 		_, err = tx.Exec(ctx, `UPDATE faculty_profiles SET status='active' WHERE college_id=$1 AND user_id=$2`, college, id)
-	case in.Action == "grant_coordinator" && (status == "active" || !verified):
-		_, err = tx.Exec(ctx, `INSERT INTO campus_roles(college_id,user_id,role,granted_by)
-			VALUES($1,$2,'pbl_coordinator',$3) ON CONFLICT DO NOTHING`, college, id, s.UserID)
-	case in.Action == "revoke_coordinator":
-		_, err = tx.Exec(ctx, `DELETE FROM campus_roles WHERE college_id=$1 AND user_id=$2 AND role='pbl_coordinator'`, college, id)
 	default:
 		h.fail(w, r, http.StatusConflict, "staff_action_unavailable", "this action is unavailable for the current faculty account status", nil)
 		return

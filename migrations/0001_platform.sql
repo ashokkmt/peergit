@@ -17,7 +17,7 @@ CREATE TABLE jobs (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     tenant_id uuid NOT NULL,
     actor_id uuid NOT NULL,
-    idempotency_id uuid NOT NULL UNIQUE REFERENCES request_idempotency(id),
+    idempotency_id uuid UNIQUE REFERENCES request_idempotency(id),
     job_type text NOT NULL CHECK (length(job_type) BETWEEN 1 AND 120),
     dedupe_key text NOT NULL CHECK (length(dedupe_key) BETWEEN 1 AND 200),
     payload jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -27,6 +27,7 @@ CREATE TABLE jobs (
     generation bigint NOT NULL DEFAULT 0 CHECK (generation >= 0),
     worker text,
     lease_until timestamptz,
+    deadline_at timestamptz,
     object_key text,
     last_error_code text,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -38,6 +39,9 @@ CREATE TABLE jobs (
 CREATE INDEX jobs_ready_idx ON jobs (available_at, id) WHERE state = 'ready';
 CREATE INDEX jobs_expired_idx ON jobs (lease_until, id) WHERE state = 'running';
 CREATE INDEX jobs_dead_idx ON jobs (created_at, id) WHERE state = 'dead';
+
+CREATE INDEX jobs_deadline_idx ON jobs (deadline_at, id)
+    WHERE deadline_at IS NOT NULL AND state IN ('ready', 'running');
 
 CREATE TABLE outbox_events (
     id uuid PRIMARY KEY DEFAULT uuidv7(),

@@ -14,13 +14,11 @@ import (
 	"time"
 
 	"peergit/internal/events"
-	"peergit/internal/github"
 	"peergit/internal/health"
 	"peergit/internal/identity"
 	"peergit/internal/platform/errormanager"
 	httpserver "peergit/internal/platform/http"
 	"peergit/internal/platform/jobs"
-	"peergit/internal/repository"
 	"peergit/migrations"
 )
 
@@ -82,8 +80,7 @@ func TestPhase7BasicEventWorkflow(t *testing.T) {
 	errs := errormanager.NewManager(logger)
 	auth := identity.NewHandler(pool, identity.Config{AppOrigin: "http://events.test", SessionHashKey: string(key)}, logger, errs)
 	handler := events.NewHandler(pool, auth, errs)
-	repositoryHandler := repository.NewHandler(pool, auth, github.New(), nil, repository.AppConfig{}, logger, errs)
-	router := httpserver.NewRouter(health.NewHandler(errs, pool), logger, errs, auth.Register, handler.Register, repositoryHandler.Register)
+	router := httpserver.NewRouter(health.NewHandler(errs, pool), logger, errs, auth.Register, handler.Register)
 	for actor, token := range tokens {
 		req := httptest.NewRequest(http.MethodGet, "http://events.test/api/v1/session", nil)
 		req.AddCookie(&http.Cookie{Name: "peergit_session", Value: token})
@@ -195,10 +192,7 @@ func TestPhase7BasicEventWorkflow(t *testing.T) {
 	if err := json.Unmarshal(team.Body.Bytes(), &teamData); err != nil {
 		t.Fatal(err)
 	}
-	if denied := do(actorForID(users, registered), http.MethodGet, "/academic/pbl/teams/"+teamData.Data.ID+"/repository", nil); denied.Code != http.StatusNotFound {
-		t.Fatalf("event team received PBL repository access: %d %s", denied.Code, denied.Body.String())
-	}
-	// Join code is never stored as plaintext. The receipt stays outside repository snapshot storage.
+	// Join code is never stored as plaintext.
 	var storedCode string
 	if err := pool.QueryRow(ctx, `SELECT encode(join_code_hash,'hex') FROM event_teams WHERE id=$1`, teamData.Data.ID).Scan(&storedCode); err != nil {
 		t.Fatal(err)
@@ -338,10 +332,6 @@ func TestPhase7BasicEventWorkflow(t *testing.T) {
 	router.ServeHTTP(lateRes, lateReq)
 	if lateRes.Code != http.StatusCreated || !bytes.Contains(lateRes.Body.Bytes(), []byte(`"on_time":false`)) {
 		t.Fatalf("late receipt was not retained independently: %d %s", lateRes.Code, lateRes.Body.String())
-	}
-	var snapshotFK int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_constraint WHERE conrelid='event_submissions'::regclass AND confrelid='repository_snapshots'::regclass`).Scan(&snapshotFK); err != nil || snapshotFK != 0 {
-		t.Fatalf("event submission snapshot coupling=%d err=%v", snapshotFK, err)
 	}
 	export := do("manager", http.MethodGet, "/events/"+eventID+"/exports/participants.csv", nil)
 	if export.Code != http.StatusOK || !bytes.Contains(export.Body.Bytes(), []byte("registration,team")) {

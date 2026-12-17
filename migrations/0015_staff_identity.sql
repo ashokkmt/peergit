@@ -52,13 +52,6 @@ CREATE TABLE admin_login_challenges (
 CREATE UNIQUE INDEX admin_one_open_login_challenge_idx ON admin_login_challenges(user_id) WHERE used_at IS NULL;
 CREATE INDEX admin_login_challenges_expiry_idx ON admin_login_challenges(expires_at);
 
-ALTER TABLE campus_roles DROP CONSTRAINT campus_roles_role_check;
-ALTER TABLE campus_roles ADD CONSTRAINT campus_roles_role_check
-    CHECK (role IN ('student','faculty','alumni_mentor','moderator','campus_admin','pbl_coordinator'));
-
-ALTER TABLE academic_courses ADD COLUMN is_pbl boolean NOT NULL DEFAULT false;
-UPDATE academic_courses c SET is_pbl=true FROM pbl_offerings o WHERE o.course_id=c.id;
-
 CREATE VIEW active_faculty_accounts AS
     SELECT f.college_id,f.user_id,u.display_name,f.title
     FROM faculty_profiles f
@@ -66,9 +59,3 @@ CREATE VIEW active_faculty_accounts AS
     JOIN staff_credentials sc ON sc.user_id=u.id AND sc.password_hash IS NOT NULL AND NOT sc.platform_admin
     JOIN colleges c ON c.id=u.college_id AND c.status='active'
     WHERE f.status='active';
-
-CREATE OR REPLACE VIEW pbl_active_faculty AS
-    SELECT t.college_id,t.id AS team_id,t.offering_id,t.faculty_id AS user_id
-    FROM pbl_teams t
-    JOIN active_faculty_accounts f ON f.college_id=t.college_id AND f.user_id=t.faculty_id
-    WHERE t.confirmed_at IS NOT NULL;
