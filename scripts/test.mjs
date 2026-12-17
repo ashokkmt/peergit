@@ -16,7 +16,7 @@ const fakeGithubPort = process.env.PEERGIT_FAKE_GITHUB_PORT || '8090';
 const studentOrigin = `http://localhost:${testProxyPort}`;
 const facultyOrigin = `http://faculty.localhost:${testProxyPort}`;
 const adminOrigin = `http://admin.localhost:${testProxyPort}`;
-const compose = ['compose', '-p', 'peergit-test-' + process.pid, '-f', composeFile, '--profile', 'pbl', '--profile', 'test'];
+const compose = ['compose', '-p', 'peergit-test-' + process.pid, '-f', composeFile, '--profile', 'test'];
 const localDatabase = 'postgres://peergit:local-development-only@127.0.0.1:5432/peergit?sslmode=disable';
 const env = { ...process.env, CI: 'true', API_ORIGIN: 'http://127.0.0.1:8080', API_PROXY_ORIGIN: 'http://127.0.0.1:8080', PEERGIT_WEB_URL: studentOrigin, PEERGIT_TEST_PROXY_PORT: testProxyPort, PEERGIT_FAKE_GITHUB_PORT: fakeGithubPort, NEXT_PUBLIC_STUDENT_ORIGIN: studentOrigin, NEXT_PUBLIC_FACULTY_ORIGIN: facultyOrigin, NEXT_PUBLIC_ADMIN_ORIGIN: adminOrigin, DATABASE_URL: localDatabase, TEST_DATABASE_URL: localDatabase, VERIFICATION_EMAIL_ENCRYPTION_KEY: 'test-only-email-encryption-key-with-sufficient-entropy' };
 const temporary = mkdtempSync(join(tmpdir(), 'peergit-test-'));
@@ -41,24 +41,11 @@ function run(command, args, options = {}) {
   const actualCommand = command === 'npm.cmd' ? process.execPath : command;
   const actualArgs = command === 'npm.cmd' ? [npmCLI, ...args] : args;
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(actualCommand, actualArgs, {
-      cwd,
-      env: options.env ?? env,
-      stdio: options.capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-    });
-    let stdout = '';
-    let stderr = '';
-    if (options.capture) {
-      child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
-      child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
-    }
+    const child = spawn(actualCommand, actualArgs, { cwd, env: options.env ?? env, stdio: 'inherit' });
     child.once('error', rejectRun);
     child.once('close', (code) => {
-      if (code !== 0) {
-        rejectRun(new Error(`${display(command, args)} exited with code ${code}${stderr ? `\n${stderr}` : ''}`));
-      } else {
-        resolveRun(options.capture ? stdout.trim() : '');
-      }
+      if (code === 0) resolveRun();
+      else rejectRun(new Error(`${display(command, args)} exited with code ${code}`));
     });
   });
 }
@@ -89,13 +76,15 @@ function listGoFiles(directory, files = []) {
 }
 
 async function staticcheckPath() {
+  const version = '2026.2.2';
+  const name = windows ? 'staticcheck.exe' : 'staticcheck';
   const goBin = capture('go', ['env', 'GOBIN']) || join(capture('go', ['env', 'GOPATH']).split(delimiter)[0], 'bin');
-  const executable = join(goBin, windows ? 'staticcheck.exe' : 'staticcheck');
-  if (!existsSync(executable)) {
-    await run('go', ['install', 'honnef.co/go/tools/cmd/staticcheck@2026.2.1']);
+  const installed = join(goBin, name);
+  if (existsSync(installed) && capture(installed, ['-version']).split(' ')[1] === version) {
+    return installed;
   }
-  if (!existsSync(executable)) throw new Error(`staticcheck was not found at ${executable}`);
-  return executable;
+  await run('go', ['install', `honnef.co/go/tools/cmd/staticcheck@${version}`], { env: { ...env, GOBIN: temporary } });
+  return join(temporary, name);
 }
 
 async function installNodePackages(directory) {
@@ -189,11 +178,14 @@ function testApplicationEnv() {
     SMTP_HOST: '127.0.0.1:1025',
     SMTP_FROM: 'PeerGit Test <noreply@localhost>',
     SMTP_TLS_MODE: 'none',
-    PBL_FORGE_URL: env.TEST_PBL_FORGE_URL,
-    PBL_FORGE_OWNER: env.TEST_PBL_FORGE_OWNER,
-    PBL_FORGE_TOKEN: env.TEST_PBL_FORGE_TOKEN,
-    PBL_WEBHOOK_URL: 'http://host.docker.internal:8080/api/v1/pbl/forgejo/webhooks',
-    PBL_WEBHOOK_SECRET: 'synthetic-browser-pbl-webhook-secret',
+    SMTP_USERNAME: '',
+    SMTP_PASSWORD: '',
+    GITHUB_APP_ID: '',
+    GITHUB_APP_SLUG: '',
+    GITHUB_APP_PRIVATE_KEY_PATH: '',
+    GITHUB_APP_WEBHOOK_SECRET: '',
+    RESEND_API_KEY: '',
+    RESEND_WEBHOOK_SECRET: '',
     OBJECT_ENDPOINT: 'http://127.0.0.1:8333',
     OBJECT_BUCKET: 'peergit-local',
     OBJECT_ACCESS_KEY: 'local-object-access',
@@ -214,7 +206,7 @@ async function waitForAPI() {
   while (Date.now() < deadline) {
     if (apiProcess.exitCode !== null) throw new Error(`PeerGit API exited early with code ${apiProcess.exitCode}`);
     try {
-      const response = await fetch('http://127.0.0.1:8080/healthz');
+      const response = await fetch('http://127.0.0.1:8080/readyz');
       if (response.ok) return;
     } catch { /* The API is still starting. */ }
     await new Promise((resolveWait) => setTimeout(resolveWait, 500));
@@ -262,31 +254,24 @@ try {
   const unformatted = capture('gofmt', ['-l', ...goFiles]);
   if (unformatted) throw new Error(`Go files need formatting:\n${unformatted}`);
 
-  await staticcheckPath();
+  const staticcheck = await staticcheckPath();
   const existing = capture('docker', ['volume', 'ls', '--filter', 'label=com.docker.compose.project=peergit-test-' + process.pid, '--format', '{{.Name}}']);
   if (existing || capture('docker', [...compose, 'ps', '--all', '--quiet'])) throw new Error('The disposable test project name is already in use.');
   assertTestPortFree(`http://127.0.0.1:${testProxyPort}`);
   composeStarted = true;
-  await run('docker', [...compose, 'up', '-d', '--wait', 'postgres', 'objects', 'mailpit', 'forgejo', 'caddy-test']);
-  const forge = [...compose, 'exec', '-T', 'forgejo', 'forgejo', 'admin', 'user'];
-  env.TEST_PBL_FORGE_URL = 'http://127.0.0.1:' + (env.PEERGIT_FORGEJO_PORT || '3031');
-  env.TEST_PBL_FORGE_OWNER = 'phase6afixture';
-  await run('docker', [...forge, 'create', '--admin', '--random-password', '--must-change-password=false',
-    '--username', env.TEST_PBL_FORGE_OWNER, '--email', 'phase6afixture@fixtures.test'], { capture: true });
-  env.TEST_PBL_FORGE_TOKEN = await run('docker', [...forge, 'generate-access-token', '--raw', '--username',
-    env.TEST_PBL_FORGE_OWNER, '--token-name', 'test-fixture', '--scopes', 'all'], { capture: true });
-  if (!/^[a-f0-9]{40}$/.test(env.TEST_PBL_FORGE_TOKEN)) throw new Error('Forgejo did not issue the fixture token.');
-
+  await run('docker', [...compose, 'up', '-d', '--wait', 'postgres', 'objects', 'mailpit', 'caddy-test']);
   if (windows) {
     // Some Windows Application Control policies block Go's %TEMP% go-run executable.
     await run('go', ['build', '-o', migrationBinary, './cmd/migrate']);
     await run(migrationBinary, []);
+    await run(migrationBinary, []);
   } else {
+    await run('go', ['run', './cmd/migrate']);
     await run('go', ['run', './cmd/migrate']);
   }
   await run('go', ['test', './...', '-count=1']);
   await run('go', ['vet', './...']);
-  await run(await staticcheckPath(), ['./...']);
+  await run(staticcheck, ['./...']);
 
   const webDirectory = join(root, 'apps', 'web');
   await installNodePackages(webDirectory);

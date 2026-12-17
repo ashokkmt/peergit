@@ -5,7 +5,6 @@ import { PreviewBadge } from "@/components/layout/preview-banner";
 const previews = [
   ["Campus reporting preview", "/campus/overview", "Phases 7–8"],
   ["Cohorts and reports", "/campus/reports", "Phases 7–8"],
-  ["PeerGit hosted repositories", "/preview/native", "Stage B1"],
 ];
 
 export default function PreviewPage() {
@@ -34,11 +33,10 @@ export default function PreviewPage() {
           <PreviewBadge />
         </div>
         <p className="text-sm leading-[21px] text-muted m-0">
-          These screens use fictional examples to show planned institutional reporting and PeerGit
-          hosted repositories.
+          These screens use fictional examples to show planned institutional reporting.
         </p>
 
-        <div className="grid grid-cols-1 min-[900px]:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           {previews.map(([name, href, phase]) => (
             <a
               key={href}

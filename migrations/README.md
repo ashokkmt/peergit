@@ -1,37 +1,23 @@
 # Database migrations
 
-**Change note — 2026-12-03:** Recorded the Phase 8B session-portal baseline and the forward-migration requirement for environments with data to preserve.
+Run `go run ./cmd/migrate` after PostgreSQL is ready and before starting the API or worker. Each migration and its history row commit in one transaction under a PostgreSQL advisory lock. Running the command a second time verifies the recorded checksums and applies any pending migrations.
 
-Migration filenames use a unique four-digit order and lowercase description. Once applied, a SQL file is immutable: the runner records its SHA-256 checksum and rejects edits. Add a new numbered migration for ordinary schema changes.
+Phase 1A consolidates the disposable, pre-release baseline into 15 ordered SQL files. Run it against an empty database. An existing database with the old history requires the [disposable local reset](../plans/mvp-implementation.md#disposable-local-reset) or a separately planned forward migration for data-bearing environments. Treat applied SQL as immutable after the first supported release.
 
-Phases 6A and 6B rewrite the pre-release baseline for disposable local development. The affected definitions include 0001, 0004–0009, 0013 and 0015. Existing Phase 6 checksums are intentionally rejected. After confirming the target, reset only the disposable local database using the [run guide](../plans/peergit-run.md#9-stop-inspect-and-reset), then run `go run ./cmd/migrate` twice. Leave applied non-disposable databases intact. There is no 0016 drop migration.
-
-Run `go run ./cmd/migrate` explicitly after the database is available and before deploying application code. The API and worker never migrate on startup. Each migration and its history row commit in one transaction under a PostgreSQL advisory lock.
-
-Migrations are forward-only by default. Before release, document the application rollback or forward repair alongside any migration that changes stored data. Do not run a reverse migration automatically; it can destroy data written by the new application version.
-
-`0004_identity_campus_media.sql` defines campus tenants/domains, GitHub numeric identities and single-use PKCE login state, hashed server sessions that may have no campus, independent campus email challenges and reviews, campus roles, email-bound invitations, organizations, profiles/skills, versioned consent, encrypted-MFA storage, database rate-limit buckets, upload intents, and tenant-aware media metadata. PeerGit is still pre-production: the user explicitly authorized rewriting this migration definition and resetting only the disposable local PostgreSQL fixture volume for the GitHub signup refactor. Do not apply this reset procedure to staging or production. After the first supported release, treat applied migration definitions as immutable.
-
-`0018_staff_identity.sql` adds the pre-release staff identity model and Phase 8B's `sessions.portal` field. It deletes pre-portal sessions so shared cookies cannot survive the local cutover. This edited baseline is for a fresh disposable local schema only. Before any environment with data to preserve is migrated, add and rehearse a new numbered forward migration that adds the portal field, expires legacy sessions, and supports the approved deployment order; never edit an applied 0018 checksum.
-
-`0005_projects_recruitment.sql` defines campus projects and student collaboration openings, applications, memberships and team invitations. Ordinary projects retain these workflows and their audit and notification records. PBL projects use the academic roster and private or campus-card visibility. The typed project context scopes repository bindings and prevents student-role or invitation rows for PBL projects. Ordinary GitHub imports and recovery retain their existing IDs and installation relations through 0006–0009.
-
-`0010_resend_campus_email.sql` adds provider/message metadata to campus deliveries and durable tables for Resend webhook receipts and keyed recipient suppressions. Existing SMTP delivery rows remain readable with null provider metadata. The application rollout must retain compatibility with these nullable columns.
-
-`0011_daily_collaboration.sql` adds tenant-scoped project updates, threaded comments, reactions, discussions, milestones, tasks, assignees, task history, follows, bookmarks, and content reports. Writes append audit and `project.activity` outbox events within the same transaction. The API applies optimistic versions and bounds text, collection sizes, and reply depth. This phase does not add attachments, realtime delivery, collaborative editing, or imported GitHub issue mirroring.
-
-`0012_durable_notifications.sql` adds tenant-scoped inbox records, per-user replay cursors, email preferences, provider attempts and message IDs, bounded SSE connection leases, and 90-day inbox retention. Notification inbox and eligible email jobs are created in one transaction by the `project.activity` outbox handler; email content is generic and contains no project source or private message text. Application decision email is enabled by default and cannot be disabled; project activity email is opt-in. Forward repair must preserve notification sequence uniqueness and provider idempotency keys.
-
-`0013_scoped_messaging_discovery.sql` adds project, accepted-application and PBL room context fields with separate keys, participants, idempotent messages, user blocks, reports, tenant-filtered search indexes and a reproducible WACP ledger. PBL room reads and writes recheck current academic authority through the views in 0015. Inbox notices contain no message text. Profile search requires `profile_discovery` consent.
-
-`0014_portfolios_succession.sql` adds selected portfolio evidence, hashed expiring/revocable share grants, typed project and organization handover requests, and explicit organization ownership. Portfolio reads filter every selected project against current consent, membership, lifecycle, publication and provider access; print uses an accessible browser-rendered view without storing a PDF. Handover changes only PeerGit ownership: a GitHub import's upstream owner and repository remain unchanged and are reported as such. User deletion for a current organization owner must be handled through succession before deletion because ownership is retained by a tenant-safe FK.
-
-`0015_academic_mentorship_programs.sql` adds verified faculty profiles, separately invitation-scoped external mentor profiles and bounded engagements, courses/terms/cohorts/assignments, project endorsements, research/program calls and reviews, program cohorts/milestones/outcomes, academic digests/exports, and mentorship-only conversations. PBL checkpoints are the only submission records that reference repository snapshots. General assignment briefs do not accept Git snapshot submissions or evaluations. External mentors are never inserted into campus membership; access checks use the active college-scoped mentor grant and accepted engagement at request time. Exports are bounded, tenant-scoped, formula-safe CSV records with integrity hashes and seven-day expiry.
-
-`0016_basic_events.sql` adds campus-scoped club events, optional tracks, capacity-controlled registrations and waitlists, event teams, immutable non-Git project-submission receipts, asynchronous receipt verification, basic results and organizer exports. These tables have no repository-snapshot relationship and grant no PBL or native Git access. The additive migration follows the completed Phase 6 disposable-baseline rewrite.
-
-`0017_governance.sql` adds tenant-scoped moderation cases and immutable event histories, time-limited support grants, campus incident history, privacy export/deletion requests and a replayable deletion ledger, and independently approved institutional export grants. Existing content-report inserts materialize moderation cases. Public showcase reads require active portfolio consent; PBL coursework remains private and only approved campus-safe metadata is available through PBL projections. Apply the migration after 0016; no existing phase migration is rewritten for Phase 8.
-
-Phase 6A adds per-subject/per-term registrations, confirmed rosters, current faculty authority, team and faculty rooms, idea decisions, named attendance, private native Git provisions and credentials, authenticated push observations, and exact-SHA checkpoint receipts. Phase 6B constrains snapshots to confirmed PBL teams and native Forgejo bindings, removes generic academic submission/evaluation tables, and removes ordinary snapshot routes and jobs. Compound foreign keys keep PBL rows within the campus and prevent duplicate active roster placement and a second provision for the same team. This is a disposable local baseline; see [Phase 6B](../plans/implementation-phases.md#phase-6b-pbl-only-snapshots) before resetting or applying the rewritten migration files.
-
-`0022_pbl_membership_survives_profile_changes.sql` keeps PBL membership tied to the submitted registration after its course/year/semester eligibility was checked. Members still need an active campus account and active campus verification; changing their academic profile later does not revoke access to the already submitted team's repository.
+| Migration | Scope |
+| --- | --- |
+| `0001_platform.sql` | Request idempotency, durable jobs, outbox, and append-only audit. Jobs can have a deadline and an optional unique request link. |
+| `0002_identity_campus_media.sql` | Campus identity, sessions, consent, organizations, rate limiting, and media records. |
+| `0003_projects_recruitment.sql` | Projects, roles, applications, memberships, and team invitations. |
+| `0004_github_evidence.sql` | GitHub installations, bindings, webhooks, sync cursors, contributions, and observations. |
+| `0005_github_project_imports.sql` | GitHub installation grants, repository authorization states, and import candidates. |
+| `0006_github_connection_retention.sql` | Per-installation candidate scope, refreshed authorization, and GitHub disconnect recovery. |
+| `0007_resend_campus_email.sql` | Provider delivery metadata, signed receipt tracking, and recipient suppression. |
+| `0008_daily_collaboration.sql` | Updates, discussions, tasks, milestones, follows, bookmarks, and reports. |
+| `0009_durable_notifications.sql` | Inbox, email preferences and attempts, and replay cursors. |
+| `0010_scoped_messaging_discovery.sql` | Project and application conversations, messages and blocks, search, and the activity ledger. |
+| `0011_portfolios_succession.sql` | Portfolio shares and project or organization handovers. |
+| `0012_academic_mentorship_programs.sql` | Faculty and mentor scope, courses, terms, cohorts, assignments, endorsements, programs, and exports. |
+| `0013_basic_events.sql` | Events, participant registrations, teams, submission receipts, results, and organizer exports. |
+| `0014_governance.sql` | Moderation, incidents, privacy requests, and institutional export grants. |
+| `0015_staff_identity.sql` | Staff credentials and setup, administrator login challenges, and portal-scoped sessions. |

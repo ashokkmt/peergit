@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -19,7 +18,7 @@ import (
 )
 
 var (
-	ErrTooLarge     = errors.New("archive exceeds the accepted compressed size")
+	ErrTooLarge     = errors.New("object exceeds the accepted size")
 	ErrHashMismatch = errors.New("stored bytes differ from the capture manifest")
 )
 
@@ -47,7 +46,7 @@ func (s *Store) Capture(ctx context.Context, r io.Reader, prefix string, limit i
 	if limit <= 0 {
 		return Receipt{}, errors.New("capture limit must be positive")
 	}
-	file, err := os.CreateTemp("", "peergit-archive-*")
+	file, err := os.CreateTemp("", "peergit-object-*")
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -89,17 +88,6 @@ func (s *Store) Verify(ctx context.Context, receipt Receipt) error {
 		return ErrHashMismatch
 	}
 	return nil
-}
-
-func (s *Store) Open(ctx context.Context, key string) (io.ReadCloser, error) {
-	if key == "" || strings.ContainsAny(key, "\r\n\\") || strings.HasPrefix(key, "/") {
-		return nil, errors.New("invalid object key")
-	}
-	out, err := s.Client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.Bucket), Key: aws.String(key)})
-	if err != nil {
-		return nil, err
-	}
-	return out.Body, nil
 }
 
 func (s *Store) Delete(ctx context.Context, key string) error {

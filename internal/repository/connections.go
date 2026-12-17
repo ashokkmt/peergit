@@ -197,7 +197,7 @@ func (h *Handler) restoreGitHubProject(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = tx.Exec(r.Context(), `UPDATE projects SET visibility='private',lifecycle=CASE WHEN github_revoke_previous_lifecycle='archived' THEN 'draft' ELSE github_revoke_previous_lifecycle END,github_revoke_deadline=NULL,github_revoke_owner=NULL,github_revoke_installation=NULL,github_revoke_previous_visibility=NULL,github_revoke_previous_lifecycle=NULL,version=version+1,updated_at=clock_timestamp() WHERE id=$1 AND college_id=$2`, pid, s.CollegeID)
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `UPDATE repository_bindings SET access_state='active',sync_health='stale',last_error_code=NULL,updated_at=clock_timestamp() WHERE repository_id=(SELECT id FROM repositories WHERE project_id=$1 AND college_id=$2) AND installation_id=$3 AND is_current`, pid, s.CollegeID, install)
+		_, err = tx.Exec(r.Context(), `UPDATE repository_bindings SET access_state='active',sync_health='pending',last_error_code=NULL,updated_at=clock_timestamp() WHERE repository_id=(SELECT id FROM repositories WHERE project_id=$1 AND college_id=$2) AND installation_id=$3 AND is_current`, pid, s.CollegeID, install)
 	}
 	if err == nil {
 		err = audit.Append(r.Context(), tx, audit.Entry{TenantID: s.CollegeID, ActorID: s.UserID, Action: "github.project.import_restored", ResourceType: "project", ResourceID: pid})
@@ -226,7 +226,7 @@ func CleanupExpiredGitHubImports(ctx context.Context, pool interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 	Begin(context.Context) (pgx.Tx, error)
 }) error {
-	rows, err := pool.Query(ctx, `SELECT p.id::text,p.college_id::text,p.github_revoke_owner::text FROM projects p WHERE p.project_context='ordinary' AND p.github_revoke_deadline<=clock_timestamp() ORDER BY p.github_revoke_deadline LIMIT 50`)
+	rows, err := pool.Query(ctx, `SELECT p.id::text,p.college_id::text,p.github_revoke_owner::text FROM projects p WHERE p.github_revoke_deadline<=clock_timestamp() ORDER BY p.github_revoke_deadline LIMIT 50`)
 	if err != nil {
 		return err
 	}

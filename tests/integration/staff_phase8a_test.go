@@ -43,7 +43,7 @@ func TestPhase8AUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		if file.IsDir() || file.Name() >= "0018" {
+		if file.IsDir() || file.Name() >= "0015_staff_identity.sql" {
 			continue
 		}
 		data, err := fs.ReadFile(migrations.Files, file.Name())
@@ -52,8 +52,8 @@ func TestPhase8AUpgrade(t *testing.T) {
 		}
 		before[file.Name()] = &fstest.MapFile{Data: data}
 	}
-	if len(before) != 17 {
-		t.Fatalf("expected Phase 8's 17 migrations, found %d", len(before))
+	if len(before) != 14 {
+		t.Fatalf("expected 14 migrations before staff identity, found %d", len(before))
 	}
 	if err := migrations.Apply(ctx, pool, before); err != nil {
 		t.Fatal(err)
@@ -268,14 +268,14 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	do("admin", "POST", "/admin/faculty", map[string]string{"college_id": college, "email": "blocked@off-campus.test",
 		"display_name": "Blocked Faculty", "title": "Lecturer"}, 400)
 	do("admin", "POST", "/admin/domains", map[string]string{"college_id": college, "domain": "staff.test"}, 201)
-	do("admin", "GET", "/academic/pbl/setup", nil, 403)
+	do("admin", "GET", "/academic/pbl/setup", nil, 404)
 	do("guest", "POST", "/auth/faculty/login", map[string]string{"email": operator, "password": password}, 401)
 
-	const facultyEmail = "coordinator@off-campus.test"
+	const facultyEmail = "instructor@off-campus.test"
 	faculty := do("admin", "POST", "/admin/faculty", map[string]string{"college_id": college, "email": facultyEmail,
-		"display_name": "Faculty Coordinator", "title": "Lecturer", "department_id": department}, 201)["id"].(string)
+		"display_name": "Faculty Instructor", "title": "Lecturer", "department_id": department}, 201)["id"].(string)
 	actionPath := "/admin/faculty/" + faculty + "/actions"
-	do("admin", "POST", actionPath, map[string]string{"action": "grant_coordinator"}, 204)
+	do("admin", "POST", actionPath, map[string]string{"action": "grant_coordinator"}, 409)
 	do("faculty", "POST", "/auth/faculty/login", map[string]string{"email": facultyEmail, "password": password}, 401)
 	deliver := func(fail bool) string {
 		t.Helper()
@@ -328,18 +328,16 @@ func TestPhase8AStaffLifecycle(t *testing.T) {
 	}
 	do("faculty", "GET", "/admin/departments", nil, 403)
 	do("admin", "GET", "/faculty/me", nil, 403)
-	do("faculty", "GET", "/academic/pbl/setup", nil, 403)
+	do("faculty", "GET", "/academic/pbl/setup", nil, 404)
 	for _, purpose := range []string{"terms", "privacy"} {
 		do("faculty", "PUT", "/me/consent", map[string]any{"purpose": purpose, "policy_version": "draft-1", "granted": true}, 200)
 	}
 	do("faculty", "GET", "/academic/projects", nil, 200)
-	do("faculty", "POST", "/academic/pbl/courses", map[string]string{"code": "PBL-OS", "title": "Operating Systems"}, 403)
+	do("faculty", "POST", "/academic/courses", map[string]string{"code": "CS-OS", "title": "Operating Systems"}, 201)
+	do("faculty", "POST", "/academic/courses", map[string]string{"code": "CS-OS", "title": "Duplicate"}, 409)
+	do("faculty", "POST", "/academic/pbl/courses", map[string]string{"code": "CS-PBL", "title": "Retired route"}, 404)
 	enrollMFA("faculty")
-	do("faculty", "GET", "/academic/pbl/setup", nil, 200)
-	do("faculty", "POST", "/academic/pbl/courses", map[string]string{"code": "PBL-OS", "title": "Operating Systems"}, 201)
-	do("faculty", "POST", actionPath, map[string]string{"action": "revoke_coordinator"}, 403)
-	do("admin", "POST", actionPath, map[string]string{"action": "revoke_coordinator"}, 204)
-	do("faculty", "GET", "/academic/pbl/setup", nil, 403)
+	do("faculty", "GET", "/academic/courses", nil, 200)
 
 	do("admin", "POST", actionPath, map[string]string{"action": "reset_password"}, 204)
 	if data := readSession("faculty"); data["authenticated"] != false {

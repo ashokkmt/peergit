@@ -134,7 +134,7 @@ CREATE TABLE privacy_deletion_ledger (
     request_id uuid NOT NULL,
     user_id uuid NOT NULL,
     college_id uuid,
-    data_class text NOT NULL CHECK (data_class IN ('profile','activity','media','portfolio','repository_evidence','backup')),
+    data_class text NOT NULL CHECK (data_class IN ('profile','activity','media','portfolio','backup')),
     state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','deleted','retained_by_policy')),
     reason text NOT NULL DEFAULT '' CHECK (length(reason) <= 500),
     processed_at timestamptz,

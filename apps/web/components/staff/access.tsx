@@ -19,7 +19,6 @@ export type StaffSession = {
     campus_admin?: boolean;
     college_admin?: boolean;
     faculty?: boolean;
-    pbl_coordinator?: boolean;
     terms_accepted?: boolean;
     privacy_accepted?: boolean;
     mfa_enabled?: boolean;
@@ -413,9 +412,7 @@ export function StaffWorkspaceShell({
   const adminOrigin = session.origins?.admin ?? "https://admin.localhost";
 
   const roleSummary = user.faculty
-    ? user.pbl_coordinator
-      ? "Faculty · PBL Coordinator"
-      : "Faculty"
+    ? "Faculty"
     : user.platform_admin
       ? "PeerGit administrator"
       : "College administrator";
@@ -571,13 +568,11 @@ export function StaffWorkspaceShell({
 
 export function StaffGate({
   kind,
-  coordinate = false,
   showMfaPrompt = true,
   navItems,
   children,
 }: {
   kind: StaffKind;
-  coordinate?: boolean;
   showMfaPrompt?: boolean;
   navItems?: (
     user: NonNullable<StaffSession["user"]>,
@@ -590,8 +585,6 @@ export function StaffGate({
 }) {
   const [session, setSession] = useState<StaffSession>();
   const [error, setError] = useState("");
-  const [secret, setSecret] = useState("");
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [skipMfaPrompt, setSkipMfaPrompt] = useState(false);
 
@@ -700,106 +693,37 @@ export function StaffGate({
     );
   }
 
-  if (coordinate && !user.pbl_coordinator) {
-    return (
-      <Entry
-        badge="Access restricted"
-        title="PBL coordinator access"
-        description="This area is unlocked only after your college administrator grants the PBL coordinator role."
-      >
-        <a className="w-fit text-sm font-medium text-link hover:underline" href="/faculty/reviews">
-          Review assigned PBL teams
-        </a>
-      </Entry>
-    );
-  }
-
-  if (recoveryCodes.length > 0) {
-    return (
-      <Entry
-        badge="Authenticator backup"
-        title="Save your recovery codes"
-        description="Keep these single-use codes somewhere secure. Use one if you lose access to your authenticator."
-      >
-        <ul className="m-0 grid list-none grid-cols-2 gap-2 rounded-xl border border-hairline bg-raised p-4 font-mono text-sm">
-          {recoveryCodes.map((code) => (
-            <li key={code}>{code}</li>
-          ))}
-        </ul>
-        <button type="button" className={staffButton} onClick={() => setRecoveryCodes([])}>
-          Continue to workspace
-        </button>
-      </Entry>
-    );
-  }
-
-  if (
-    (admin && user.mfa_enabled && !user.mfa_verified) ||
-    (coordinate && (!user.mfa_enabled || !user.mfa_verified))
-  ) {
+  if (admin && user.mfa_enabled && !user.mfa_verified) {
     return (
       <Entry
         badge="Security verification"
-        title={user.mfa_enabled ? "Verify your authenticator" : "Set up your authenticator"}
+        title="Verify your authenticator"
         description="Use an authenticator app to protect privileged actions in this workspace."
       >
-        {!user.mfa_enabled && !secret ? (
-          <button
-            type="button"
-            className={staffButton}
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const result = await staffRequest<{ secret: string }>(
-                  "/auth/mfa/enroll",
-                  "POST",
-                  {},
-                  csrf,
-                );
-                setSecret(result?.secret ?? "");
-              })
-            }
-          >
-            Get setup key
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const code = new FormData(event.currentTarget).get("code");
+            void run(() => staffRequest("/auth/mfa/verify", "POST", { code }, csrf));
+          }}
+        >
+          <label className="grid gap-1.5 text-sm font-medium">
+            Authenticator or recovery code
+            <input
+              className={`${staffField} font-mono tracking-widest`}
+              name="code"
+              inputMode="text"
+              autoComplete="one-time-code"
+              maxLength={12}
+              placeholder="123456"
+              required
+            />
+          </label>
+          <button type="submit" className={staffButton} disabled={busy}>
+            {busy ? "Verifying…" : "Verify and continue"}
           </button>
-        ) : (
-          <form
-            className="grid gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const code = new FormData(event.currentTarget).get("code");
-              void run(async () => {
-                const result = await staffRequest<{ recovery_codes?: string[] }>(
-                  "/auth/mfa/" + (user.mfa_enabled ? "verify" : "confirm"),
-                  "POST",
-                  { code },
-                  csrf,
-                );
-                setRecoveryCodes(result?.recovery_codes ?? []);
-              });
-            }}
-          >
-            {secret && !user.mfa_enabled && (
-              <MFAEnrollment secret={secret} email={user.email ?? ""} />
-            )}
-            <label className="grid gap-1.5 text-sm font-medium">
-              {user.mfa_enabled ? "Authenticator or recovery code" : "Authenticator code"}
-              <input
-                className={`${staffField} font-mono tracking-widest`}
-                name="code"
-                inputMode={user.mfa_enabled ? "text" : "numeric"}
-                autoComplete="one-time-code"
-                pattern={user.mfa_enabled ? undefined : "[0-9]{6}"}
-                maxLength={12}
-                placeholder="123456"
-                required
-              />
-            </label>
-            <button type="submit" className={staffButton} disabled={busy}>
-              {busy ? "Verifying…" : "Verify and continue"}
-            </button>
-          </form>
-        )}
+        </form>
         {error && <StaffNotice>{error}</StaffNotice>}
       </Entry>
     );
@@ -816,10 +740,6 @@ export function StaffGate({
     : [
         { id: "faculty", label: "My work", href: "/faculty" },
         { id: "programs", label: "Programs & reviews", href: "/faculty/programs" },
-        { id: "mentor", label: "Assigned PBL teams", href: "/faculty/reviews" },
-        ...(user.pbl_coordinator
-          ? [{ id: "coordinator", label: "PBL coordination", href: "/faculty/pbl", badge: "Grant" }]
-          : []),
         { id: "security", label: "Security", href: "/faculty/settings", active: !showMfaPrompt },
       ];
 
@@ -903,7 +823,7 @@ function StaffSecurityPanel({
         <p className="mb-0 mt-1 text-sm leading-[21px] text-muted">
           {admin
             ? "Email OTP is used at every sign-in until an authenticator app is enabled. Skipping authenticator setup is allowed, though privileged changes require recent verification."
-            : "Authenticator MFA is optional for regular faculty reviews, but required before performing PBL coordination actions."}
+            : "Use an authenticator app to add a second factor to your faculty account."}
         </p>
       </div>
 

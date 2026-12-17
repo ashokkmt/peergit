@@ -280,7 +280,7 @@ export function EventsPage() {
           </h1>
           <p className="mb-0 mt-1.5 max-w-[65ch] text-sm leading-[21px] text-muted">
             Register for campus events, form teams, and submit idempotent project receipts. Event
-            submissions do not capture repository snapshots or grant academic PBL access.
+            submissions record your project or demo and the time you submitted it.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

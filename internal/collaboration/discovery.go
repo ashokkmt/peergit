@@ -212,10 +212,8 @@ func (h *Handler) feed(w http.ResponseWriter, r *http.Request) {
 		WHERE d.college_id=$1 AND d.status='open'
 		), visible AS (
 		SELECT f.* FROM feed_items f JOIN projects p ON p.id=f.project_id AND p.college_id=$1
-		WHERE ((p.project_context='ordinary' AND ((p.lifecycle='active' AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records sc WHERE sc.user_id=p.created_by AND sc.purpose='portfolio' AND sc.revoked_at IS NULL))))
-			 OR EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2)))
-			 OR EXISTS(SELECT 1 FROM pbl_teams t JOIN pbl_active_team_members m ON m.team_id=t.id AND m.user_id=$2
-				WHERE t.project_id=p.id AND t.college_id=p.college_id))
+		WHERE ((p.lifecycle='active' AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records sc WHERE sc.user_id=p.created_by AND sc.purpose='portfolio' AND sc.revoked_at IS NULL))))
+			 OR EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2))
 		AND ($3<>'following' OR EXISTS(SELECT 1 FROM project_follows pf WHERE pf.college_id=$1 AND pf.user_id=$2 AND pf.project_id=p.id))
 		)
 		SELECT v.id::text,v.project_id::text,v.project_title,v.actor_id::text,u.display_name,v.kind,v.summary,v.created_at

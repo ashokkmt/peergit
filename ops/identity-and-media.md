@@ -64,9 +64,9 @@ Administrators receive a six-digit email code after each password sign-in until 
 
 Campus verification email delivers the expiring link and OTP through the PostgreSQL-backed worker. Administrative approval is audited and does not claim mailbox ownership. Email-bound invitations still require GitHub identity matching and do not bypass campus verification; external grants remain scoped. Production delivery requires an approved authenticated-TLS email provider.
 
-### Platform administration and the local PBL coordinator
+### Platform administration and faculty setup
 
-Create the approved college with `go run ./cmd/admin college create --slug <college-slug> --name <college-name>`, then run `go run ./cmd/admin bootstrap --college <college-slug> --email <designated-admin-email>`. The latter queues a one-time password setup link; do not email a reusable password. The college administrator signs in at `/admin/login` and verifies an email code at each login until optional TOTP is enabled in `/admin/settings`. The administrator then configures authorized student email domains and provisions faculty and grants campus-scoped PBL coordinator access. Faculty use `/faculty/login`; coordinators verify MFA in `/faculty/pbl`. Follow the [local runbook](../plans/peergit-run.md#college-administrator-and-faculty).
+Create the approved college with `go run ./cmd/admin college create --slug <college-slug> --name <college-name>`, then run `go run ./cmd/admin bootstrap --college <college-slug> --email <designated-admin-email>`. The latter queues a one-time password setup link; do not email a reusable password. The college administrator signs in at `/admin/login` and verifies an email code at each login until optional TOTP is enabled in `/admin/settings`. The administrator then configures authorized student email domains and provisions faculty. Faculty use `/faculty/login` and can enable an authenticator in `/faculty/settings`. Follow the [local runbook](local-development.md).
 
 ## Local object storage and image rules
 

@@ -4,7 +4,6 @@ import { WACPSummary } from "@/components/campus/wacp-summary";
 const cohortMetrics = [
   ["Verified participation", "72 / 76", "Enrolled students in sample cohort", ""],
   ["Recent observed activity", "16 / 18", "Linked projects in 14d window", ""],
-  ["PBL checkpoints verified", "14 / 18", "Milestone 2 due Nov 28", "text-success"],
   ["Verification backlog", "6", "Manual affiliation requests", "text-warning"],
 ] as const;
 
@@ -56,7 +55,7 @@ export default function CampusOverviewPage() {
 
       <section
         aria-label="Cohort metrics"
-        className="grid grid-cols-1 sm:grid-cols-2 min-[900px]:grid-cols-4 gap-5"
+        className="grid grid-cols-1 sm:grid-cols-2 min-[900px]:grid-cols-3 gap-5"
       >
         {cohortMetrics.map(([title, value, meta, toneClass]) => (
           <article
@@ -75,64 +74,6 @@ export default function CampusOverviewPage() {
       </section>
 
       <section className="min-w-0 max-w-full bg-surface border border-hairline rounded-2xl p-6 flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.01em] m-0">
-            Recent authorized receipts
-          </h2>
-          <a className="text-[13px] font-medium leading-[18px]" href="/campus/reports">
-            Open cohort roster →
-          </a>
-        </div>
-        <div className="overflow-x-auto max-w-full">
-          <table className="w-full border-collapse text-left min-w-[580px]">
-            <thead>
-              <tr className="border-b border-hairline">
-                <th className="py-3 px-3.5 text-[13px] font-medium text-on-surface">Project</th>
-                <th className="py-3 px-3.5 text-[13px] font-medium text-on-surface">
-                  Receipt &amp; SHA
-                </th>
-                <th className="py-3 px-3.5 text-[13px] font-medium text-on-surface">Timing</th>
-                <th className="py-3 px-3.5 text-[13px] font-medium text-on-surface">
-                  Verification
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-hairline">
-                <td className="py-3 px-3.5 align-top text-sm font-medium">
-                  Campus Shuttle Tracker
-                </td>
-                <td className="py-3 px-3.5 align-top font-mono text-[13px] leading-[19px] tabular-nums">
-                  rec_84f19a · 7c1a9de
-                </td>
-                <td className="py-3 px-3.5 align-top text-sm text-success">Received on time</td>
-                <td className="py-3 px-3.5 align-top text-sm text-success">Archive verified</td>
-              </tr>
-              <tr className="border-b border-hairline">
-                <td className="py-3 px-3.5 align-top text-sm font-medium">
-                  Lab Equipment Scheduler
-                </td>
-                <td className="py-3 px-3.5 align-top font-mono text-[13px] leading-[19px] tabular-nums">
-                  rec_71c02b · 3e8a104
-                </td>
-                <td className="py-3 px-3.5 align-top text-sm text-success">Received on time</td>
-                <td className="py-3 px-3.5 align-top text-sm text-success">Archive verified</td>
-              </tr>
-              <tr>
-                <td className="py-3 px-3.5 align-top text-sm font-medium">
-                  Transit Kiosk Firmware
-                </td>
-                <td className="py-3 px-3.5 align-top font-mono text-[13px] leading-[19px] text-muted">
-                  —
-                </td>
-                <td className="py-3 px-3.5 align-top text-sm text-muted">
-                  No linked evidence in this period
-                </td>
-                <td className="py-3 px-3.5 align-top text-sm text-muted">Awaiting submission</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
         <nav className="flex flex-wrap gap-2.5 items-center" aria-label="Campus sections">
           <a
             className="inline-flex min-h-[38px] items-center justify-center rounded-lg px-3.5 py-1.5 text-[13px] font-medium no-underline whitespace-nowrap border border-control bg-surface text-on-surface hover:bg-raised"

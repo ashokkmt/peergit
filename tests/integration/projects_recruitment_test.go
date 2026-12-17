@@ -3,9 +3,14 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +19,7 @@ import (
 	"log/slog"
 
 	"peergit/internal/campus"
+	"peergit/internal/github"
 	"peergit/internal/health"
 	"peergit/internal/identity"
 	"peergit/internal/media"
@@ -74,15 +80,47 @@ func TestPhase3ProjectRecruitmentAndOwnershipFlows(t *testing.T) {
 	recruitmentHandler := recruitment.NewHandler(pool, auth, logger, errs)
 	mediaHandler := media.NewHandler(pool, storage.New("http://127.0.0.1:1", "test", "us-east-1", "key", "secret"), auth, errs)
 	campusHandler := campus.NewHandler(pool, auth, "http://peergit.test", errs, string(key), "phase3 delivery encryption secret")
-	archiveStore := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/test/example.tar.gz" {
-			w.WriteHeader(http.StatusNotFound)
-			return
+	const githubRepo = `{"id":930004,"full_name":"fixture/phase-one-fixture","default_branch":"main","private":true,"visibility":"private","permissions":{"admin":true},"topics":[]}`
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/token":
+			if r.FormValue("code") != "fixture-code" || len(r.FormValue("code_verifier")) < 43 {
+				t.Error("missing GitHub authorization code or PKCE verifier")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"access_token":"fixture-user-token","token_type":"bearer"}`))
+		case "/user":
+			_, _ = w.Write([]byte(`{"id":930004,"login":"fixture"}`))
+		case "/app/installations/1030004":
+			_, _ = w.Write([]byte(`{"id":1030004,"account":{"id":930004,"login":"fixture"},"target_type":"User","repository_selection":"selected","permissions":{"contents":"read"}}`))
+		case "/user/installations":
+			_, _ = w.Write([]byte(`{"installations":[{"id":1030004}]}`))
+		case "/user/installations/1030004/repositories":
+			_, _ = w.Write([]byte(`{"repositories":[` + githubRepo + `]}`))
+		case "/app/installations/1030004/access_tokens":
+			_, _ = w.Write([]byte(`{"token":"fixture-installation-token"}`))
+		case "/repos/fixture/phase-one-fixture":
+			_, _ = w.Write([]byte(githubRepo))
+		default:
+			t.Errorf("unexpected GitHub fixture request to %s", r.URL.Path)
+			http.NotFound(w, r)
 		}
-		_, _ = w.Write([]byte("fixture archive bytes"))
 	}))
-	defer archiveStore.Close()
-	repositoryHandler := repository.NewHandler(pool, auth, nil, storage.New(archiveStore.URL, "test", "us-east-1", "fixture-key", "fixture-secret"), repository.AppConfig{}, logger, errs)
+	defer provider.Close()
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	githubAPI := github.New()
+	githubAPI.API = provider.URL
+	repositoryHandler := repository.NewHandler(pool, auth, githubAPI, repository.AppConfig{
+		ID: "1030004", Slug: "fixture", Origin: "http://peergit.test",
+		PrivateKey:    pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(privateKey)}),
+		OAuthClientID: "fixture", OAuthClientSecret: "fixture-secret", OAuthRedirectURL: "http://peergit.test/api/v1/github/authorization/callback",
+		OAuthAuthorizeURL: provider.URL + "/authorize", OAuthTokenURL: provider.URL + "/token",
+	}, errs)
 	router := httpserver.NewRouter(health.NewHandler(errs, pool), logger, errs, auth.Register, campusHandler.Register, mediaHandler.Register, projectHandler.Register, recruitmentHandler.Register, repositoryHandler.Register)
 	loadCSRF := func(actor string) {
 		t.Helper()
@@ -379,4 +417,58 @@ func TestPhase3ProjectRecruitmentAndOwnershipFlows(t *testing.T) {
 	}
 	loadCSRF("other")
 	call("other", http.MethodGet, "/api/v1/projects/"+projectID, "", http.StatusNotFound)
+
+	if _, err := pool.Exec(ctx, `INSERT INTO user_identities(user_id,provider,subject) VALUES($1,'github','930004')`, users["lead"]); err != nil {
+		t.Fatal(err)
+	}
+	var legacyID string
+	if err := pool.QueryRow(ctx, `INSERT INTO projects(college_id,slug,title,summary,project_type,created_by)
+		VALUES($1,'legacy-project','Legacy Project','Fixture for GitHub linking and recovery','side_project',$2) RETURNING id::text`, college, users["lead"]).Scan(&legacyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO project_members(college_id,project_id,user_id,role) VALUES($1,$2,$3,'owner')`, college, legacyID, users["lead"]); err != nil {
+		t.Fatal(err)
+	}
+	stateFrom := func(raw string) string {
+		t.Helper()
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Query().Get("state") == "" {
+			t.Fatalf("missing authorization state in %q: %v", raw, err)
+		}
+		return url.QueryEscape(parsed.Query().Get("state"))
+	}
+	finishAuthorization := func(authorizeURL string) *httptest.ResponseRecorder {
+		t.Helper()
+		return call("lead", http.MethodGet, "/api/v1/github/authorization/callback?code=fixture-code&state="+stateFrom(authorizeURL), "", http.StatusSeeOther)
+	}
+	connect := func() {
+		t.Helper()
+		setup := call("lead", http.MethodPost, "/api/v1/github/installations/start", "{}", http.StatusOK)
+		authorization := call("lead", http.MethodGet, "/api/v1/github/installations/callback?installation_id=1030004&state="+stateFrom(decodeID(setup, "installation_url")), "", http.StatusSeeOther)
+		finishAuthorization(authorization.Header().Get("Location"))
+	}
+	connect()
+	var installID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM github_installations WHERE external_installation_id=1030004`).Scan(&installID); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := "/api/v1/projects/" + legacyID
+	call("applicant", http.MethodPost, legacyPath+"/github/link", `{"repository_id":930004}`, http.StatusNotFound)
+	startLink := call("lead", http.MethodPost, legacyPath+"/github/link", `{"repository_id":930004}`, http.StatusOK)
+	if redirect := finishAuthorization(decodeID(startLink, "authorization_url")).Header().Get("Location"); redirect != "http://peergit.test/projects/"+legacyID {
+		t.Fatalf("GitHub link did not return to the same project: %q", redirect)
+	}
+	call("lead", http.MethodGet, legacyPath+"/repository", "", http.StatusOK)
+	call("lead", http.MethodPost, "/api/v1/me/github/installations/"+installID+"/revoke", "{}", http.StatusOK)
+	call("lead", http.MethodGet, legacyPath, "", http.StatusNotFound)
+	call("lead", http.MethodPost, legacyPath+"/github/restore", "{}", http.StatusConflict)
+	connect()
+	call("applicant", http.MethodPost, legacyPath+"/github/restore", "{}", http.StatusNotFound)
+	if restored := call("lead", http.MethodPost, legacyPath+"/github/restore", "{}", http.StatusOK); decodeID(restored, "visibility") != "private" {
+		t.Fatalf("GitHub project recovery did not keep the project private: %s", restored.Body.String())
+	}
+	binding := call("lead", http.MethodGet, legacyPath+"/repository", "", http.StatusOK)
+	if decodeID(binding, "repository", "sync_health") != "pending" {
+		t.Fatalf("restored repository did not await reconciliation: %s", binding.Body.String())
+	}
 }

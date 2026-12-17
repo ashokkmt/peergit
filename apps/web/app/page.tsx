@@ -16,8 +16,8 @@ const pillars = [
   },
   {
     title: "Discover campus work and learn together.",
-    body: "Share ordinary project cards and collaborate through GitHub. PBL teams submit PeerGit checkpoints for their coursework.",
-    example: "Example: A PBL checkpoint is pinned to the exact pushed commit.",
+    body: "Share your project with campus and find classmates interested in contributing.",
+    example: "Example: A published project card can list open team roles.",
   },
 ] as const;
 
@@ -40,7 +40,7 @@ const workflowSteps = [
   [
     "Step 4",
     "Share the outcome",
-    "Publish your project card when ready; PBL teams submit checkpoints in their course workspace.",
+    "Publish your project card when it’s ready to share with campus.",
   ],
 ] as const;
 
@@ -141,7 +141,7 @@ export default function Home() {
                       Open role: QA &amp; Field Tester
                     </p>
                     <p className="text-[13px] leading-[19px] text-muted m-0">
-                      1 opening · Asha Nair + 3 teammates
+                      1 opening · John D. + 3 teammates
                     </p>
                   </div>
                 </div>
@@ -194,8 +194,7 @@ export default function Home() {
                 How Campus Shuttle Tracker moves from idea to record
               </h2>
               <p className="text-base leading-6 text-muted mt-2.5 mb-0">
-                GitHub remains the remote for ordinary projects. PeerGit records current activity
-                for discovery; immutable code receipts are limited to PBL checkpoints.
+                Keep your code on GitHub and share current project activity with your campus.
               </p>
             </div>
 
@@ -212,7 +211,7 @@ export default function Home() {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="grid max-w-2xl gap-6">
               <div className="bg-canvas border border-hairline rounded-xl p-5 flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-medium leading-4 text-muted m-0">
@@ -222,29 +221,12 @@ export default function Home() {
                     Add live route status
                   </p>
                   <p className="text-[13px] leading-[19px] text-muted mt-1 mb-0">
-                    Asha Nair · branch main · 2 hours ago
+                    John D. · branch main · 2 hours ago
                   </p>
                 </div>
                 <code className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface border border-hairline text-on-surface font-mono text-[13px] leading-[19px] tabular-nums">
                   7c1a9de
                 </code>
-              </div>
-
-              <div className="bg-canvas border border-hairline rounded-xl p-5 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-medium leading-4 text-muted m-0">
-                    PBL checkpoint receipt
-                  </p>
-                  <p className="text-base font-semibold leading-[22px] mt-1 mb-0">
-                    Demo build rec_84f19a
-                  </p>
-                  <p className="text-[13px] leading-[19px] text-muted mt-1 mb-0">
-                    Received on time · Archive verified · 4.2 MiB
-                  </p>
-                </div>
-                <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-surface border border-success text-success text-xs font-medium leading-4">
-                  Verified
-                </span>
               </div>
             </div>
           </div>
@@ -298,7 +280,7 @@ export default function Home() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 min-[900px]:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <div className="min-w-0 max-w-full bg-surface border border-hairline rounded-xl p-4">
                   <span className="block text-muted text-xs font-medium">Active projects</span>
                   <strong className="block font-display text-[32px] leading-[38px] font-semibold mt-1 tabular-nums">
@@ -309,12 +291,6 @@ export default function Home() {
                   <span className="block text-muted text-xs font-medium">Milestones on track</span>
                   <strong className="block font-display text-[32px] leading-[38px] font-semibold mt-1 tabular-nums text-success">
                     15
-                  </strong>
-                </div>
-                <div className="min-w-0 max-w-full bg-surface border border-hairline rounded-xl p-4">
-                  <span className="block text-muted text-xs font-medium">PBL checkpoints verified</span>
-                  <strong className="block font-display text-[32px] leading-[38px] font-semibold mt-1 tabular-nums">
-                    14
                   </strong>
                 </div>
               </div>
@@ -339,7 +315,7 @@ export default function Home() {
                 <p className="text-sm leading-[21px] text-muted m-0">
                   Goal: Publish live campus shuttle arrival boards across 4 stops. Outcome: Deployed
                   to 1,200 daily riders. Students can share this ordinary GitHub project on their
-                  campus profile. PBL checkpoints stay in the coursework workspace.
+                  campus profile.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">

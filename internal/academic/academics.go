@@ -1,12 +1,14 @@
 package academic
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"peergit/internal/identity"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"peergit/internal/platform/http/request"
 	"peergit/internal/platform/http/response"
@@ -63,54 +65,59 @@ func (h *Handler) listTerms(w http.ResponseWriter, r *http.Request) {
 	_ = response.OK(w, map[string]any{"items": items})
 }
 
-func (h *Handler) courseSetup(w http.ResponseWriter, r *http.Request, pbl bool) (identity.Session, bool) {
-	if pbl {
-		return h.coordinator(w, r)
+func (h *Handler) courseSetupFailure(w http.ResponseWriter, r *http.Request, err error) {
+	var databaseErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		h.fail(w, r, http.StatusNotFound, "academic_resource_unavailable", "the course or term is unavailable", nil)
+	case errors.As(err, &databaseErr) && databaseErr.Code == "23505":
+		h.fail(w, r, http.StatusConflict, "academic_duplicate", "an academic record with these details already exists", nil)
+	case errors.As(err, &databaseErr) && (strings.HasPrefix(databaseErr.Code, "22") || strings.HasPrefix(databaseErr.Code, "23")):
+		h.fail(w, r, http.StatusBadRequest, "academic_invalid", "check the academic fields and campus scope", nil)
+	default:
+		h.err.Handle(w, r, err)
 	}
-	return h.faculty(w, r)
 }
 
-func (h *Handler) createCourseFor(pbl bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s, ok := h.courseSetup(w, r, pbl)
-		if !ok {
-			return
-		}
-		in, err := request.Decode[struct {
-			Code         string `json:"code"`
-			Title        string `json:"title"`
-			Description  string `json:"description"`
-			DepartmentID string `json:"department_id"`
-		}](r)
-		if err != nil {
-			h.err.Handle(w, r, err)
-			return
-		}
-		var department any
-		if in.DepartmentID != "" {
-			department = in.DepartmentID
-		}
-		tx, err := h.pool.Begin(r.Context())
-		if err != nil {
-			h.err.Handle(w, r, err)
-			return
-		}
-		defer tx.Rollback(r.Context())
-		var id string
-		err = tx.QueryRow(r.Context(), `INSERT INTO academic_courses(college_id,department_id,course_code,title,description,created_by,is_pbl) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text`, s.CollegeID, department, strings.TrimSpace(in.Code), strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), s.UserID, pbl).Scan(&id)
-		if err == nil && !pbl {
-			_, err = tx.Exec(r.Context(), `INSERT INTO academic_course_staff(college_id,course_id,user_id,role,assigned_by) VALUES($1,$2,$3,'lead',$3)`, s.CollegeID, id, s.UserID)
-		}
-		if err != nil {
-			h.pblFailure(w, r, err)
-			return
-		}
-		if err = tx.Commit(r.Context()); err != nil {
-			h.err.Handle(w, r, err)
-			return
-		}
-		_ = response.Created(w, map[string]string{"id": id})
+func (h *Handler) createCourse(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.faculty(w, r)
+	if !ok {
+		return
 	}
+	in, err := request.Decode[struct {
+		Code         string `json:"code"`
+		Title        string `json:"title"`
+		Description  string `json:"description"`
+		DepartmentID string `json:"department_id"`
+	}](r)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	var department any
+	if in.DepartmentID != "" {
+		department = in.DepartmentID
+	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var id string
+	err = tx.QueryRow(r.Context(), `INSERT INTO academic_courses(college_id,department_id,course_code,title,description,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, s.CollegeID, department, strings.TrimSpace(in.Code), strings.TrimSpace(in.Title), strings.TrimSpace(in.Description), s.UserID).Scan(&id)
+	if err == nil {
+		_, err = tx.Exec(r.Context(), `INSERT INTO academic_course_staff(college_id,course_id,user_id,role,assigned_by) VALUES($1,$2,$3,'lead',$3)`, s.CollegeID, id, s.UserID)
+	}
+	if err != nil {
+		h.courseSetupFailure(w, r, err)
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	_ = response.Created(w, map[string]string{"id": id})
 }
 
 func (h *Handler) listCourses(w http.ResponseWriter, r *http.Request) {
@@ -173,7 +180,7 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.pool.Query(r.Context(), `SELECT p.id::text,p.title,p.slug FROM projects p WHERE p.college_id=$1 AND p.project_context='ordinary' AND (EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2) OR ($4 AND EXISTS(SELECT 1 FROM project_members pm JOIN academic_enrollments e ON e.user_id=pm.user_id AND e.college_id=pm.college_id AND e.status='active' JOIN academic_cohorts co ON co.id=e.cohort_id AND co.college_id=e.college_id JOIN academic_course_staff cs ON cs.course_id=co.course_id AND cs.user_id=$2 WHERE pm.project_id=p.id AND pm.college_id=p.college_id)) OR $3) ORDER BY p.title,p.id LIMIT 500`, s.CollegeID, s.UserID, s.CampusAdmin, s.Faculty)
+	rows, err := h.pool.Query(r.Context(), `SELECT p.id::text,p.title,p.slug FROM projects p WHERE p.college_id=$1 AND (EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2) OR ($4 AND EXISTS(SELECT 1 FROM project_members pm JOIN academic_enrollments e ON e.user_id=pm.user_id AND e.college_id=pm.college_id AND e.status='active' JOIN academic_cohorts co ON co.id=e.cohort_id AND co.college_id=e.college_id JOIN academic_course_staff cs ON cs.course_id=co.course_id AND cs.user_id=$2 WHERE pm.project_id=p.id AND pm.college_id=p.college_id)) OR $3) ORDER BY p.title,p.id LIMIT 500`, s.CollegeID, s.UserID, s.CampusAdmin, s.Faculty)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -195,33 +202,31 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	_ = response.OK(w, map[string]any{"items": items})
 }
 
-func (h *Handler) createCohortFor(pbl bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s, ok := h.courseSetup(w, r, pbl)
-		if !ok {
-			return
-		}
-		in, err := request.Decode[struct {
-			TermID string `json:"term_id"`
-			Label  string `json:"label"`
-		}](r)
-		if err != nil {
-			h.err.Handle(w, r, err)
-			return
-		}
-		var id string
-		err = h.pool.QueryRow(r.Context(), `INSERT INTO academic_cohorts(college_id,course_id,term_id,label,created_by)
-		SELECT c.college_id,c.id,t.id,$4,$5 FROM academic_courses c
-		JOIN academic_terms t ON t.college_id=c.college_id AND t.id::text=$3
-		WHERE c.id::text=$1 AND c.college_id=$2 AND c.is_pbl=$6
-			AND ($6 OR EXISTS(SELECT 1 FROM academic_course_staff cs WHERE cs.course_id=c.id AND cs.user_id=$5))
-		RETURNING id::text`, chi.URLParam(r, "id"), s.CollegeID, in.TermID, strings.TrimSpace(in.Label), s.UserID, pbl).Scan(&id)
-		if err != nil {
-			h.pblFailure(w, r, err)
-			return
-		}
-		_ = response.Created(w, map[string]string{"id": id})
+func (h *Handler) createCohort(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.faculty(w, r)
+	if !ok {
+		return
 	}
+	in, err := request.Decode[struct {
+		TermID string `json:"term_id"`
+		Label  string `json:"label"`
+	}](r)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	var id string
+	err = h.pool.QueryRow(r.Context(), `INSERT INTO academic_cohorts(college_id,course_id,term_id,label,created_by)
+	SELECT c.college_id,c.id,t.id,$4,$5 FROM academic_courses c
+	JOIN academic_terms t ON t.college_id=c.college_id AND t.id::text=$3
+	WHERE c.id::text=$1 AND c.college_id=$2
+		AND EXISTS(SELECT 1 FROM academic_course_staff cs WHERE cs.course_id=c.id AND cs.user_id=$5)
+	RETURNING id::text`, chi.URLParam(r, "id"), s.CollegeID, in.TermID, strings.TrimSpace(in.Label), s.UserID).Scan(&id)
+	if err != nil {
+		h.courseSetupFailure(w, r, err)
+		return
+	}
+	_ = response.Created(w, map[string]string{"id": id})
 }
 
 func (h *Handler) listCohorts(w http.ResponseWriter, r *http.Request) {
@@ -251,43 +256,36 @@ func (h *Handler) listCohorts(w http.ResponseWriter, r *http.Request) {
 	_ = response.OK(w, map[string]any{"items": items})
 }
 
-func (h *Handler) enrollStudentFor(pbl bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		s, ok := h.courseSetup(w, r, pbl)
-		if !ok {
-			return
-		}
-		in, err := request.Decode[struct {
-			UserID string `json:"user_id"`
-			Handle string `json:"handle"`
-		}](r)
-		if err != nil {
-			h.err.Handle(w, r, err)
-			return
-		}
-		student := in.UserID
-		if pbl {
-			student = strings.ToLower(strings.TrimSpace(in.Handle))
-		}
-		tag, err := h.pool.Exec(r.Context(), `INSERT INTO academic_enrollments(college_id,cohort_id,user_id)
-		SELECT co.college_id,co.id,u.id FROM academic_cohorts co
-		JOIN academic_courses c ON c.id=co.course_id AND c.college_id=co.college_id
-		JOIN users u ON u.college_id=co.college_id AND u.status='active' AND u.account_type='campus'
-			AND CASE WHEN $5 THEN u.handle ELSE u.id::text END=$3
-		JOIN campus_verifications v ON v.user_id=u.id AND v.college_id=u.college_id AND v.revoked_at IS NULL
-		WHERE co.id::text=$1 AND co.college_id=$2 AND c.is_pbl=$5 AND
-			($5 OR EXISTS(SELECT 1 FROM academic_course_staff cs WHERE cs.course_id=c.id AND cs.user_id=$4))
-		ON CONFLICT(cohort_id,user_id) DO UPDATE SET status='active',enrolled_at=now()`, chi.URLParam(r, "id"), s.CollegeID, student, s.UserID, pbl)
-		if err != nil {
-			h.err.Handle(w, r, err)
-			return
-		}
-		if tag.RowsAffected() == 0 {
-			h.fail(w, r, http.StatusForbidden, "cohort_scope_denied", "choose an accessible cohort and a verified student at this campus", nil)
-			return
-		}
-		response.NoContent(w)
+func (h *Handler) enrollStudent(w http.ResponseWriter, r *http.Request) {
+	s, ok := h.faculty(w, r)
+	if !ok {
+		return
 	}
+	in, err := request.Decode[struct {
+		UserID string `json:"user_id"`
+	}](r)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	tag, err := h.pool.Exec(r.Context(), `INSERT INTO academic_enrollments(college_id,cohort_id,user_id)
+	SELECT co.college_id,co.id,u.id FROM academic_cohorts co
+	JOIN academic_courses c ON c.id=co.course_id AND c.college_id=co.college_id
+	JOIN users u ON u.college_id=co.college_id AND u.status='active' AND u.account_type='campus'
+		AND u.id::text=$3
+	JOIN campus_verifications v ON v.user_id=u.id AND v.college_id=u.college_id AND v.revoked_at IS NULL
+	WHERE co.id::text=$1 AND co.college_id=$2 AND
+		EXISTS(SELECT 1 FROM academic_course_staff cs WHERE cs.course_id=c.id AND cs.user_id=$4)
+	ON CONFLICT(cohort_id,user_id) DO UPDATE SET status='active',enrolled_at=now()`, chi.URLParam(r, "id"), s.CollegeID, in.UserID, s.UserID)
+	if err != nil {
+		h.err.Handle(w, r, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		h.fail(w, r, http.StatusForbidden, "cohort_scope_denied", "choose an accessible cohort and a verified student at this campus", nil)
+		return
+	}
+	response.NoContent(w)
 }
 
 func (h *Handler) createAssignment(w http.ResponseWriter, r *http.Request) {
@@ -371,7 +369,7 @@ func (h *Handler) endorseProject(w http.ResponseWriter, r *http.Request) {
 		cohort = in.CohortID
 	}
 	var id string
-	err = h.pool.QueryRow(r.Context(), `INSERT INTO project_endorsements(college_id,project_id,faculty_id,course_id,cohort_id,statement,audience) SELECT $1,p.id,$3,$4,$5,$6,$7 FROM projects p WHERE p.id=$2 AND p.college_id=$1 AND p.project_context='ordinary' AND ((($4::uuid IS NULL AND $5::uuid IS NULL) AND EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$3)) OR ($4::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM academic_course_staff cs JOIN academic_cohorts co ON co.course_id=cs.course_id AND co.college_id=cs.college_id JOIN academic_enrollments e ON e.cohort_id=co.id AND e.college_id=co.college_id AND e.status='active' JOIN project_members pm ON pm.user_id=e.user_id AND pm.college_id=e.college_id AND pm.project_id=p.id WHERE cs.course_id=$4 AND cs.user_id=$3)) OR ($5::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM academic_course_staff cs JOIN academic_cohorts co ON co.course_id=cs.course_id AND co.college_id=cs.college_id JOIN academic_enrollments e ON e.cohort_id=co.id AND e.college_id=co.college_id AND e.status='active' JOIN project_members pm ON pm.user_id=e.user_id AND pm.college_id=e.college_id AND pm.project_id=p.id WHERE co.id=$5 AND cs.user_id=$3))) RETURNING id::text`, s.CollegeID, chi.URLParam(r, "id"), s.UserID, course, cohort, strings.TrimSpace(in.Statement), in.Audience).Scan(&id)
+	err = h.pool.QueryRow(r.Context(), `INSERT INTO project_endorsements(college_id,project_id,faculty_id,course_id,cohort_id,statement,audience) SELECT $1,p.id,$3,$4,$5,$6,$7 FROM projects p WHERE p.id=$2 AND p.college_id=$1 AND ((($4::uuid IS NULL AND $5::uuid IS NULL) AND EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$3)) OR ($4::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM academic_course_staff cs JOIN academic_cohorts co ON co.course_id=cs.course_id AND co.college_id=cs.college_id JOIN academic_enrollments e ON e.cohort_id=co.id AND e.college_id=co.college_id AND e.status='active' JOIN project_members pm ON pm.user_id=e.user_id AND pm.college_id=e.college_id AND pm.project_id=p.id WHERE cs.course_id=$4 AND cs.user_id=$3)) OR ($5::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM academic_course_staff cs JOIN academic_cohorts co ON co.course_id=cs.course_id AND co.college_id=cs.college_id JOIN academic_enrollments e ON e.cohort_id=co.id AND e.college_id=co.college_id AND e.status='active' JOIN project_members pm ON pm.user_id=e.user_id AND pm.college_id=e.college_id AND pm.project_id=p.id WHERE co.id=$5 AND cs.user_id=$3))) RETURNING id::text`, s.CollegeID, chi.URLParam(r, "id"), s.UserID, course, cohort, strings.TrimSpace(in.Statement), in.Audience).Scan(&id)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return

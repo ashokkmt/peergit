@@ -496,7 +496,6 @@ export function GovernancePage() {
                       <th className="px-3.5 py-2.5">Cohort</th>
                       <th className="px-3.5 py-2.5">Students</th>
                       <th className="px-3.5 py-2.5">Projects</th>
-                      <th className="px-3.5 py-2.5">PBL teams</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -520,9 +519,6 @@ export function GovernancePage() {
                         </td>
                         <td className="px-3.5 py-2.5">
                           {item.suppressed ? "—" : item.projects}
-                        </td>
-                        <td className="px-3.5 py-2.5">
-                          {item.suppressed ? "—" : item.pbl_teams}
                         </td>
                       </tr>
                     ))}

@@ -23,7 +23,6 @@ import (
 	"peergit/internal/platform/jobs"
 	"peergit/internal/platform/logging"
 	"peergit/internal/platform/outbox"
-	"peergit/internal/platform/storage"
 	"peergit/internal/repository"
 )
 
@@ -75,15 +74,9 @@ func run() error {
 			return err
 		}
 	}
-	var objectStore *storage.Store
-	if cfg.ObjectEndpoint != "" {
-		objectStore = storage.New(cfg.ObjectEndpoint, cfg.ObjectBucket, cfg.ObjectRegion, cfg.ObjectAccessKey, cfg.ObjectSecretKey)
-	}
 	resendSender := campus.NewResendSender(workerResendKey(cfg.AppEnv, cfg.ResendAPIKey))
 	defer resendSender.CloseIdleConnections()
-	jobHandlers := repository.JobHandlers(pool, githubClient, cfg.GitHubAppID, githubKey, objectStore, logger)
-	pblHandlers := repository.PBLJobHandlers(pool, githubClient, cfg.GitHubAppID, githubKey, objectStore, logger,
-		repository.ForgeConfig{URL: cfg.PBLForgeURL, Owner: cfg.PBLForgeOwner, Token: cfg.PBLForgeToken, WebhookURL: cfg.PBLWebhookURL, WebhookSecret: cfg.PBLWebhookSecret})
+	jobHandlers := repository.JobHandlers(pool, githubClient, cfg.GitHubAppID, githubKey)
 	jobHandlers["campus_verification_email"] = campus.DeliveryHandler(pool, cfg.VerificationEmailKey, campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode, Resend: resendSender, SuppressionKey: cfg.VerificationHashKey})
 	staffMail := campus.MailConfig{Host: cfg.SMTPHost, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, TLSMode: cfg.SMTPTLSMode}
 	sendStaffMail := func(ctx context.Context, deliveryID, to, subject, message, link string) error {
@@ -123,12 +116,6 @@ func run() error {
 		results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-event-submissions", jobHandlers, logger, 1, []string{"event_submission_verify"})
 	}()
 	taskCount := 9
-	if cfg.PBLForgeURL != "" {
-		taskCount++
-		go func() {
-			results <- (jobs.Queue{Pool: pool}).RunConcurrentTypes(workerCtx, workerName+"-pbl", pblHandlers, logger, 1, repository.PBLJobTypes)
-		}()
-	}
 	go func() {
 		results <- (outbox.Queue{Pool: pool}).Run(workerCtx, workerName, map[string]outbox.Handler{"project.activity": notification.OutboxHandler(pool, notificationMail)}, logger)
 	}()
@@ -144,11 +131,6 @@ func run() error {
 		for workerCtx.Err() == nil {
 			if err := repository.ScheduleReconciliation(workerCtx, pool, logger); err != nil {
 				logger.ErrorContext(workerCtx, "repository reconciliation schedule failed", "error", err)
-			}
-			if cfg.PBLForgeURL != "" {
-				if err := repository.SchedulePBLReconciliation(workerCtx, pool, cfg.PBLForgeURL); err != nil {
-					logger.ErrorContext(workerCtx, "PBL reconciliation schedule failed", "error", err)
-				}
 			}
 			if err := repository.CleanupExpiredGitHubImports(workerCtx, pool); err != nil {
 				logger.ErrorContext(workerCtx, "expired GitHub import cleanup failed", "error", err)

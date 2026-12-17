@@ -50,7 +50,7 @@ type Session struct {
 	Portal                                                              string
 	CSRFHash                                                            []byte
 	MFAEnabled, CampusAdmin, CollegeAdmin                               bool
-	PlatformAdmin, Faculty, PBLCoordinator                              bool
+	PlatformAdmin, Faculty                                              bool
 	MFAFresh                                                            bool
 	TermsAccepted, PrivacyAccepted                                      bool
 }
@@ -173,7 +173,7 @@ func (h *Handler) loadSession(next http.Handler) http.Handler {
 				EXISTS(SELECT 1 FROM consent_records co WHERE co.user_id=u.id AND co.purpose='terms' AND co.policy_version=$2 AND co.revoked_at IS NULL),
 				EXISTS(SELECT 1 FROM consent_records co WHERE co.user_id=u.id AND co.purpose='privacy' AND co.policy_version=$3 AND co.revoked_at IS NULL),
 				s.last_seen_at < now()-interval '5 minutes', staff.platform_admin, staff.faculty,
-				staff.faculty AND EXISTS(SELECT 1 FROM campus_roles cr WHERE cr.college_id=c.id AND cr.user_id=u.id AND cr.role='pbl_coordinator'), staff.campus_admin,s.portal
+				staff.campus_admin,s.portal
 			FROM sessions s JOIN users u ON u.id=s.user_id
 			LEFT JOIN colleges c ON c.id=CASE WHEN s.college_id IS NOT NULL THEN s.college_id ELSE u.college_id END
 			CROSS JOIN LATERAL (SELECT
@@ -186,7 +186,7 @@ func (h *Handler) loadSession(next http.Handler) http.Handler {
 						WHERE sc.user_id=u.id AND sc.campus_admin AND sc.password_hash IS NOT NULL AND cr.role='campus_admin') AS campus_admin
 			) staff
 				WHERE s.token_hash=$1 AND s.portal=$4 AND s.expires_at>now() AND u.status='active'
-				AND (u.account_type NOT IN ('faculty','platform') OR staff.faculty OR staff.platform_admin OR staff.campus_admin)`, tokenHash, termsPolicyVersion, privacyPolicyVersion, portal).Scan(&s.ID, &s.UserID, &s.CollegeID, &s.CollegeName, &s.Email, &s.DisplayName, &s.AccountType, &s.CSRFHash, &adminCount, &mfaCount, &fresh, &termsAccepted, &privacyAccepted, &touchSession, &s.PlatformAdmin, &s.Faculty, &s.PBLCoordinator, &s.CollegeAdmin, &s.Portal)
+				AND (u.account_type NOT IN ('faculty','platform') OR staff.faculty OR staff.platform_admin OR staff.campus_admin)`, tokenHash, termsPolicyVersion, privacyPolicyVersion, portal).Scan(&s.ID, &s.UserID, &s.CollegeID, &s.CollegeName, &s.Email, &s.DisplayName, &s.AccountType, &s.CSRFHash, &adminCount, &mfaCount, &fresh, &termsAccepted, &privacyAccepted, &touchSession, &s.PlatformAdmin, &s.Faculty, &s.CollegeAdmin, &s.Portal)
 			if err == nil {
 				s.CampusAdmin, s.MFAEnabled, s.MFAFresh = adminCount > 0, mfaCount > 0, fresh
 				s.TermsAccepted, s.PrivacyAccepted = termsAccepted, privacyAccepted
@@ -325,7 +325,7 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 		campusStatus = "external"
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	_ = response.OK(w, map[string]any{"authenticated": true, "portal": s.Portal, "origins": map[string]string{"student": h.cfg.AppOrigin, "faculty": h.cfg.FacultyOrigin, "admin": h.cfg.AdminOrigin}, "csrf_token": csrf, "user": map[string]any{"id": s.UserID, "email": s.Email, "display_name": s.DisplayName, "account_type": s.AccountType, "campus_status": campusStatus, "college_id": s.CollegeID, "college_name": s.CollegeName, "campus_admin": s.CampusAdmin, "college_admin": s.CollegeAdmin, "platform_admin": s.PlatformAdmin, "faculty": s.Faculty, "pbl_coordinator": s.PBLCoordinator, "mfa_enabled": s.MFAEnabled, "mfa_verified": s.MFAFresh, "terms_accepted": s.TermsAccepted, "privacy_accepted": s.PrivacyAccepted}})
+	_ = response.OK(w, map[string]any{"authenticated": true, "portal": s.Portal, "origins": map[string]string{"student": h.cfg.AppOrigin, "faculty": h.cfg.FacultyOrigin, "admin": h.cfg.AdminOrigin}, "csrf_token": csrf, "user": map[string]any{"id": s.UserID, "email": s.Email, "display_name": s.DisplayName, "account_type": s.AccountType, "campus_status": campusStatus, "college_id": s.CollegeID, "college_name": s.CollegeName, "campus_admin": s.CampusAdmin, "college_admin": s.CollegeAdmin, "platform_admin": s.PlatformAdmin, "faculty": s.Faculty, "mfa_enabled": s.MFAEnabled, "mfa_verified": s.MFAFresh, "terms_accepted": s.TermsAccepted, "privacy_accepted": s.PrivacyAccepted}})
 }
 
 func (h *Handler) facultyMe(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +337,7 @@ func (h *Handler) facultyMe(w http.ResponseWriter, r *http.Request) {
 		h.err.Handle(w, r, err)
 		return
 	}
-	_ = response.OK(w, map[string]any{"id": s.UserID, "college_id": s.CollegeID, "college_admin": s.CollegeAdmin, "display_name": s.DisplayName, "email": s.Email, "title": title, "department": department, "pbl_coordinator": s.PBLCoordinator, "mfa_enabled": s.MFAEnabled, "mfa_verified": s.MFAFresh})
+	_ = response.OK(w, map[string]any{"id": s.UserID, "college_id": s.CollegeID, "college_admin": s.CollegeAdmin, "display_name": s.DisplayName, "email": s.Email, "title": title, "department": department, "mfa_enabled": s.MFAEnabled, "mfa_verified": s.MFAFresh})
 }
 
 type academicDetails struct {

@@ -23,7 +23,6 @@ type Faculty = {
   title: string;
   department: string | null;
   status: string;
-  coordinator: boolean;
   delivery: string;
 };
 type CollegeDomain = { domain: string; verified_at: string };
@@ -64,7 +63,7 @@ function FacultyConsole({
   const [query, setQuery] = useState("");
   const [pendingConfirm, setPendingConfirm] = useState<{
     member: Faculty;
-    action: "suspend" | "revoke_coordinator";
+    action: "suspend";
   } | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -187,7 +186,6 @@ function FacultyConsole({
 
   const queuedCount = (faculty ?? []).filter((m) => m.delivery === "queued").length;
   const failedCount = (faculty ?? []).filter((m) => m.delivery === "failed").length;
-  const coordinatorCount = (faculty ?? []).filter((m) => m.coordinator).length;
   const recentQueue = (faculty ?? []).filter(
     (m) => m.status !== "active" || m.delivery === "failed" || m.delivery === "queued",
   );
@@ -207,13 +205,13 @@ function FacultyConsole({
     },
     departments: {
       title: "Campus departments",
-      subtitle: `Organize faculty rosters and PBL offerings${
+      subtitle: `Manage academic departments and faculty assignments${
         campus ? ` for ${campus.name}` : ""
       }.`,
     },
     faculty: {
       title: "Faculty registry",
-      subtitle: `Invite faculty, manage delivery and account state, and grant PBL coordinator access${
+      subtitle: `Invite faculty and manage delivery and account state${
         campus ? ` for ${campus.name}` : ""
       }.`,
     },
@@ -371,9 +369,7 @@ function FacultyConsole({
                       >
                         {failedCount > 0 || queuedCount > 0
                           ? `${queuedCount} queued · ${failedCount} failed`
-                          : `${coordinatorCount} PBL coordinator${
-                              coordinatorCount === 1 ? "" : "s"
-                            }`}
+                          : "No pending deliveries"}
                       </p>
                     </div>
                     <span className="shrink-0 rounded-full border border-hairline bg-surface px-2 py-0.5 text-[11px] font-medium text-link">
@@ -563,7 +559,7 @@ function FacultyConsole({
                   Departments
                 </h2>
                 <p className="mb-0 mt-1 text-sm text-muted">
-                  Organize faculty rosters and PBL offerings at {campus.name}. Department
+                  Manage academic departments and faculty assignments at {campus.name}. Department
                   assignment is optional when inviting faculty.
                 </p>
               </div>
@@ -636,8 +632,7 @@ function FacultyConsole({
                       </h2>
                       <p className="mb-0 mt-1 text-xs text-muted">
                         {(faculty ?? []).length} account
-                        {(faculty ?? []).length === 1 ? "" : "s"} on {campus.name} ·{" "}
-                        {coordinatorCount} PBL coordinator{coordinatorCount === 1 ? "" : "s"}
+                        {(faculty ?? []).length === 1 ? "" : "s"} on {campus.name}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -739,11 +734,6 @@ function FacultyConsole({
                                     Email {member.delivery}
                                   </span>
                                 )}
-                                {member.coordinator && (
-                                  <span className="rounded-full border border-link/35 bg-raised px-2 py-0.5 text-[11px] font-semibold text-link">
-                                    PBL coordinator
-                                  </span>
-                                )}
                               </div>
 
                               <div className="flex flex-wrap gap-2">
@@ -801,58 +791,21 @@ function FacultyConsole({
                                     Reactivate access
                                   </button>
                                 )}
-                                {(member.coordinator || member.status !== "suspended") && (
-                                  <button
-                                    type="button"
-                                    className={staffSecondary}
-                                    disabled={busy}
-                                    onClick={() => {
-                                      if (member.coordinator) {
-                                        setPendingConfirm({
-                                          member,
-                                          action: "revoke_coordinator",
-                                        });
-                                      } else {
-                                        change(
-                                          member,
-                                          "grant_coordinator",
-                                          "Coordinator access granted.",
-                                        );
-                                      }
-                                    }}
-                                  >
-                                    {member.coordinator
-                                      ? "Revoke PBL coordinator"
-                                      : "Grant PBL coordinator"}
-                                  </button>
-                                )}
                               </div>
 
                               {confirmingThis && (
                                 <div className="rounded-xl border border-danger/35 bg-surface p-3.5 md:col-span-4">
                                   <p className="m-0 text-sm text-on-surface">
-                                    {confirmingThis === "suspend"
-                                      ? `Suspend ${member.display_name} (${member.email})? They will be unable to sign in until reactivated.`
-                                      : `Revoke PBL coordinator access for ${member.display_name} (${member.email})? Existing team reviews remain, but coordinator setup unlocks only for active coordinators.`}
+                                    {`Suspend ${member.display_name} (${member.email})? They will be unable to sign in until reactivated.`}
                                   </p>
                                   <div className="mt-2.5 flex flex-wrap gap-2">
                                     <button
                                       type="button"
                                       className={staffDanger}
                                       disabled={busy}
-                                      onClick={() =>
-                                        change(
-                                          member,
-                                          confirmingThis,
-                                          confirmingThis === "suspend"
-                                            ? "Faculty access suspended."
-                                            : "Coordinator access revoked.",
-                                        )
-                                      }
+                                      onClick={() => change(member, "suspend", "Faculty access suspended.")}
                                     >
-                                      {confirmingThis === "suspend"
-                                        ? "Confirm suspension"
-                                        : "Confirm revoke"}
+                                      Confirm suspension
                                     </button>
                                     <button
                                       type="button"

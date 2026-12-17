@@ -21,6 +21,8 @@ import (
 	"peergit/internal/platform/storage"
 )
 
+var privacyDeletionClasses = []string{"profile", "activity", "media", "portfolio", "backup"}
+
 type Handler struct {
 	pool  *pgxpool.Pool
 	auth  *identity.Handler
@@ -483,13 +485,11 @@ func (h *Handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	rows, err := h.pool.Query(r.Context(), `SELECT c.id::text,c.label,course.course_code,count(DISTINCT e.user_id)::int,
-		count(DISTINCT p.id)::int,count(DISTINCT t.id)::int
+		count(DISTINCT p.id)::int
 		FROM academic_cohorts c JOIN academic_courses course ON course.id=c.course_id AND course.college_id=c.college_id
 		LEFT JOIN academic_enrollments e ON e.cohort_id=c.id AND e.college_id=c.college_id AND e.status='active'
 		LEFT JOIN project_members pm ON pm.user_id=e.user_id AND pm.college_id=c.college_id
 		LEFT JOIN projects p ON p.id=pm.project_id AND p.college_id=pm.college_id
-		LEFT JOIN pbl_offerings o ON o.course_id=c.course_id AND o.term_id=c.term_id AND o.college_id=c.college_id
-		LEFT JOIN pbl_teams t ON t.offering_id=o.id AND t.college_id=o.college_id AND t.confirmed_at IS NOT NULL
 		WHERE c.college_id=$1 GROUP BY c.id,c.label,course.course_code ORDER BY c.label,c.id LIMIT 200`, s.CollegeID)
 	if err != nil {
 		h.err.Handle(w, r, err)
@@ -499,8 +499,8 @@ func (h *Handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for rows.Next() {
 		var id, name, course string
-		var students, projects, teams int
-		if err = rows.Scan(&id, &name, &course, &students, &projects, &teams); err != nil {
+		var students, projects int
+		if err = rows.Scan(&id, &name, &course, &students, &projects); err != nil {
 			h.err.Handle(w, r, err)
 			return
 		}
@@ -508,7 +508,7 @@ func (h *Handler) reportSummary(w http.ResponseWriter, r *http.Request) {
 			items = append(items, map[string]any{"cohort_id": id, "suppressed": true})
 			continue
 		}
-		items = append(items, map[string]any{"cohort_id": id, "cohort": name, "course_id": course, "students": students, "projects": projects, "pbl_teams": teams})
+		items = append(items, map[string]any{"cohort_id": id, "cohort": name, "course_id": course, "students": students, "projects": projects})
 	}
 	if err = rows.Err(); err != nil {
 		h.err.Handle(w, r, err)
@@ -817,13 +817,12 @@ func (h *Handler) downloadCampusExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cohort, term, course string
-	var students, projects, teams int
-	err = h.pool.QueryRow(r.Context(), `SELECT c.label,t.label,co.course_code,count(DISTINCT e.user_id)::int,count(DISTINCT p.id)::int,count(DISTINCT pt.id)::int
+	var students, projects int
+	err = h.pool.QueryRow(r.Context(), `SELECT c.label,t.label,co.course_code,count(DISTINCT e.user_id)::int,count(DISTINCT p.id)::int
 		FROM academic_cohorts c JOIN academic_terms t ON t.id=c.term_id AND t.college_id=c.college_id JOIN academic_courses co ON co.id=c.course_id AND co.college_id=c.college_id
 		LEFT JOIN academic_enrollments e ON e.cohort_id=c.id AND e.college_id=c.college_id AND e.status='active'
 		LEFT JOIN project_members pm ON pm.user_id=e.user_id AND pm.college_id=c.college_id LEFT JOIN projects p ON p.id=pm.project_id AND p.college_id=pm.college_id
-		LEFT JOIN pbl_offerings po ON po.course_id=c.course_id AND po.term_id=c.term_id AND po.college_id=c.college_id LEFT JOIN pbl_teams pt ON pt.offering_id=po.id AND pt.college_id=po.college_id AND pt.confirmed_at IS NOT NULL
-		WHERE c.id=$1 AND c.college_id=$2 GROUP BY c.id,t.label,co.course_code`, scope, s.CollegeID).Scan(&cohort, &term, &course, &students, &projects, &teams)
+		WHERE c.id=$1 AND c.college_id=$2 GROUP BY c.id,t.label,co.course_code`, scope, s.CollegeID).Scan(&cohort, &term, &course, &students, &projects)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -834,8 +833,8 @@ func (h *Handler) downloadCampusExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var out bytes.Buffer
 	cw := csv.NewWriter(&out)
-	_ = cw.Write([]string{"course", "term", "cohort", "active_students", "projects", "confirmed_pbl_teams"})
-	_ = cw.Write([]string{safeCSV(course), safeCSV(term), safeCSV(cohort), strconv.Itoa(students), strconv.Itoa(projects), strconv.Itoa(teams)})
+	_ = cw.Write([]string{"course", "term", "cohort", "active_students", "projects"})
+	_ = cw.Write([]string{safeCSV(course), safeCSV(term), safeCSV(cohort), strconv.Itoa(students), strconv.Itoa(projects)})
 	cw.Flush()
 	if err = cw.Error(); err != nil {
 		h.err.Handle(w, r, err)
@@ -1032,7 +1031,7 @@ func (h *Handler) decideDeletionRequest(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if in.Decision == "approved" {
-		_, err = tx.Exec(r.Context(), `INSERT INTO privacy_deletion_ledger(request_id,user_id,college_id,data_class,state,reason) SELECT $1,$2,$3,x,'pending',$4 FROM unnest(ARRAY['profile','activity','media','portfolio','repository_evidence','backup']::text[]) x`, chi.URLParam(r, "id"), userID, s.CollegeID, in.Reason)
+		_, err = tx.Exec(r.Context(), `INSERT INTO privacy_deletion_ledger(request_id,user_id,college_id,data_class,state,reason) SELECT $1,$2,$3,x,'pending',$4 FROM unnest($5::text[]) x`, chi.URLParam(r, "id"), userID, s.CollegeID, in.Reason, privacyDeletionClasses)
 		if err == nil {
 			_, err = tx.Exec(r.Context(), `UPDATE users SET status='deletion_pending',updated_at=now() WHERE id=$1 AND college_id=$2 AND status='active'`, userID, s.CollegeID)
 		}
@@ -1072,7 +1071,7 @@ func (h *Handler) executeDeletionRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var ownerCount int
-	err = tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM project_members WHERE user_id=$1 AND role='owner')+(SELECT count(*) FROM organizations WHERE owner_user_id=$1)+(SELECT count(*) FROM campus_roles WHERE user_id=$1 AND role='campus_admin')+(SELECT count(*) FROM pbl_teams WHERE faculty_id=$1 AND confirmed_at IS NOT NULL)`, userID).Scan(&ownerCount)
+	err = tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM project_members WHERE user_id=$1 AND role='owner')+(SELECT count(*) FROM organizations WHERE owner_user_id=$1)+(SELECT count(*) FROM campus_roles WHERE user_id=$1 AND role='campus_admin')`, userID).Scan(&ownerCount)
 	if err != nil {
 		h.err.Handle(w, r, err)
 		return
@@ -1135,7 +1134,6 @@ func (h *Handler) executeDeletionRequest(w http.ResponseWriter, r *http.Request)
 		{`UPDATE projects SET visibility='private',version=version+1,updated_at=now() WHERE created_by=$1 AND college_id=$2 AND visibility='public'`, []any{userID, s.CollegeID}},
 		{`DELETE FROM portfolio_share_grants WHERE user_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
 		{`DELETE FROM portfolio_items WHERE user_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
-		{`UPDATE pbl_git_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
 		{`DELETE FROM media WHERE owner_user_id=$1`, []any{userID}},
 		{`DELETE FROM media_upload_intents WHERE user_id=$1`, []any{userID}},
 		{`DELETE FROM user_skills WHERE user_id=$1`, []any{userID}},
@@ -1152,7 +1150,7 @@ func (h *Handler) executeDeletionRequest(w http.ResponseWriter, r *http.Request)
 		{`DELETE FROM user_blocks WHERE college_id=$2 AND (blocker_id=$1 OR blocked_id=$1)`, []any{userID, s.CollegeID}},
 		{`UPDATE users SET email='deleted+'||replace(id::text,'-','')||'@example.invalid',email_normalized='deleted+'||replace(id::text,'-','')||'@example.invalid',display_name='Deleted account',handle='deleted_'||left(replace(id::text,'-',''),22),profile='{}'::jsonb,course_of_study='',academic_year=NULL,semester=NULL,academic_section='',status='deleted',deleted_at=COALESCE(deleted_at,now()),updated_at=now() WHERE id=$1 AND college_id=$2 AND status='deletion_pending'`, []any{userID, s.CollegeID}},
 		{`UPDATE privacy_deletion_ledger SET state='deleted',processed_at=now() WHERE request_id=$1 AND data_class IN ('profile','activity','media','portfolio') AND state='pending'`, []any{chi.URLParam(r, "id")}},
-		{`UPDATE privacy_deletion_ledger SET state='retained_by_policy',reason=CASE data_class WHEN 'repository_evidence' THEN 'Shared PBL assessment records retained under campus academic policy; account identity is anonymized.' ELSE 'Existing backups expire by the approved backup schedule; replay the deletion ledger before restoring service.' END,processed_at=now() WHERE request_id=$1 AND data_class IN ('repository_evidence','backup') AND state='pending'`, []any{chi.URLParam(r, "id")}},
+		{`UPDATE privacy_deletion_ledger SET state='retained_by_policy',reason='Existing backups expire by the approved backup schedule; replay the deletion ledger before restoring service.',processed_at=now() WHERE request_id=$1 AND data_class='backup' AND state='pending'`, []any{chi.URLParam(r, "id")}},
 		{`UPDATE privacy_requests SET state='completed',updated_at=now() WHERE id=$1 AND state='processing'`, []any{chi.URLParam(r, "id")}},
 	}
 	for _, q := range queries {
@@ -1190,11 +1188,11 @@ func (h *Handler) replayDeletionRequest(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var ledgerCount int
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM privacy_deletion_ledger WHERE request_id=$1`, chi.URLParam(r, "id")).Scan(&ledgerCount); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT count(DISTINCT data_class) FROM privacy_deletion_ledger WHERE request_id=$1`, chi.URLParam(r, "id")).Scan(&ledgerCount); err != nil {
 		h.err.Handle(w, r, err)
 		return
 	}
-	if ledgerCount != 6 {
+	if ledgerCount != len(privacyDeletionClasses) {
 		h.fail(w, r, http.StatusConflict, "deletion_ledger_incomplete", "the restored deletion ledger is incomplete; keep campus access closed", nil)
 		return
 	}
