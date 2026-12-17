@@ -65,7 +65,8 @@ CREATE TABLE repository_bindings (
     UNIQUE (id,repository_id,college_id),
     FOREIGN KEY (repository_id,college_id) REFERENCES repositories(id,college_id) ON DELETE CASCADE,
     FOREIGN KEY (installation_id,college_id) REFERENCES github_installations(id,college_id) ON DELETE CASCADE,
-    FOREIGN KEY (linked_by,college_id) REFERENCES users(id,college_id)
+    FOREIGN KEY (linked_by,college_id) REFERENCES users(id,college_id),
+    UNIQUE (id,college_id)
 );
 CREATE UNIQUE INDEX repository_bindings_one_current_idx ON repository_bindings(repository_id) WHERE is_current;
 CREATE INDEX repository_bindings_tenant_idx ON repository_bindings(college_id,repository_id,access_state);

@@ -11,7 +11,7 @@ const pillars = [
   },
   {
     title: "Keep tasks, code and reviews with the project.",
-    body: "Connect your GitHub repository as a private draft while tracking branches, commits, issues, and pull requests in one workspace.",
+    body: "Add your GitHub repository to My Projects to track branches, commits, issues, and pull requests in one workspace.",
     example: "Example: PR #14 on feature/route-alerts linked to Milestone 2.",
   },
   {

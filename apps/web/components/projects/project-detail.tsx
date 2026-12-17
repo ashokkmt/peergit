@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { RepositoryOverview } from "./repository-overview";
 import { RepositoryCode } from "./repository-code";
+import { ProjectAppPosts } from "@/components/collaboration/app-posts";
 import { LegacyRepositoryLink } from "./legacy-repository-link";
 import { SiteHeader } from "@/components/layout/site-header";
 import { SiteFooter } from "@/components/layout/site-footer";
@@ -434,7 +435,7 @@ export function ProjectDetail({ projectID }: { projectID: string }) {
                     </span>
                   )}
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-raised border border-hairline text-xs font-medium leading-4">
-                    Project visibility: {details.project.visibility}
+                    PeerGit sharing: {details.project.visibility === "private" ? "Not shared with campus" : details.project.visibility}
                   </span>
                   {repository && (
                     <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-raised border border-hairline text-xs font-medium leading-4">
@@ -483,6 +484,7 @@ export function ProjectDetail({ projectID }: { projectID: string }) {
                         ["security", "Security"],
                       ]
                     : []),
+                  ...(campusAccess ? [["testing", "Testing"]] : []),
                   ...(manager ? [["settings", "Settings"]] : []),
                 ].map(([value, label]) => (
                   <a
@@ -539,6 +541,7 @@ export function ProjectDetail({ projectID }: { projectID: string }) {
           )
         ) : (
           <>
+            {tab === "testing" && campusAccess && <ProjectAppPosts projectID={projectID} manager={manager} canAttach={details.project.lifecycle === "active" && details.project.visibility !== "private" && Boolean(repository?.source_access)} />}
             {tab === "code" && !details.viewer_role && (
               <section className={`${cardClass} gap-3`}>
                 <h2 className="text-[22px] font-semibold leading-7 tracking-[-0.01em] m-0">
@@ -623,7 +626,7 @@ export function ProjectDetail({ projectID }: { projectID: string }) {
                       Project details
                     </h2>
                     <p className="text-[13px] leading-[19px] text-muted mt-1 mb-0">
-                      PeerGit visibility: <strong>{details.project.visibility}</strong> ·
+                      PeerGit sharing: <strong>{details.project.visibility === "private" ? "Not shared with campus" : details.project.visibility}</strong> ·
                       lifecycle: {details.project.lifecycle}
                     </p>
                   </div>
@@ -673,7 +676,7 @@ export function ProjectDetail({ projectID }: { projectID: string }) {
                             type="button"
                             onClick={() => void publish("campus")}
                           >
-                            Publish to campus
+                            Share with campus
                           </button>
                           <button
                             className={compactSecondaryBtn}

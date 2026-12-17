@@ -32,3 +32,21 @@ ALTER TABLE projects
             AND github_revoke_previous_lifecycle IN ('draft','active','on_hold','completed','archived'))
     );
 CREATE INDEX projects_github_revoke_expiry_idx ON projects(github_revoke_deadline) WHERE github_revoke_deadline IS NOT NULL;
+
+CREATE FUNCTION track_project_campus_share() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.lifecycle <> 'active' OR NEW.visibility = 'private' OR NEW.github_revoke_deadline IS NOT NULL THEN
+        NEW.campus_shared_at := NULL;
+    ELSIF TG_OP = 'INSERT' THEN
+        NEW.campus_shared_at := clock_timestamp();
+    ELSE
+        NEW.campus_shared_at := COALESCE(OLD.campus_shared_at,clock_timestamp());
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER project_campus_share BEFORE INSERT OR UPDATE OF visibility,lifecycle,github_revoke_deadline
+ON projects FOR EACH ROW EXECUTE FUNCTION track_project_campus_share();
+CREATE INDEX projects_campus_shared_idx ON projects(college_id,campus_shared_at DESC,id DESC)
+WHERE campus_shared_at IS NOT NULL;

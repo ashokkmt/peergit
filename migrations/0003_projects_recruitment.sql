@@ -14,6 +14,7 @@ CREATE TABLE projects (
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
+    campus_shared_at timestamptz,
     UNIQUE (id, college_id),
     UNIQUE (college_id, slug),
     FOREIGN KEY (created_by, college_id) REFERENCES users(id, college_id)

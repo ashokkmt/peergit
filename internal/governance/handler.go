@@ -2,6 +2,7 @@ package governance
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"net/http"
@@ -102,9 +103,11 @@ func (h *Handler) listCases(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.pool.Query(r.Context(), `SELECT c.id::text,c.source_type,c.source_report_id::text,COALESCE(u.display_name,'Unavailable'),COALESCE(u.handle,''),c.state,COALESCE(c.decision,''),
 		CASE c.source_type WHEN 'project' THEN (SELECT reason FROM project_content_reports pr WHERE pr.id=c.source_report_id)
 		WHEN 'message' THEN (SELECT reason FROM message_reports mr WHERE mr.id=c.source_report_id)
+		WHEN 'campus_test' THEN COALESCE((SELECT r.details FROM project_content_reports r WHERE r.id=c.source_report_id AND r.college_id=c.college_id AND r.project_id IS NULL),'Report unavailable')
 		ELSE 'other' END,
 		CASE c.source_type WHEN 'project' THEN (SELECT details FROM project_content_reports pr WHERE pr.id=c.source_report_id)
 		WHEN 'message' THEN (SELECT details FROM message_reports mr WHERE mr.id=c.source_report_id)
+		WHEN 'campus_test' THEN COALESCE((SELECT CASE r.test_comment_kind WHEN 'reply' THEN 'Testing reply' WHEN 'feedback' THEN 'Testing feedback' ELSE 'Testing post' END FROM project_content_reports r WHERE r.id=c.source_report_id AND r.college_id=c.college_id AND r.project_id IS NULL),'Report unavailable')
 		ELSE 'General mentorship was retired.' END,c.created_at::text
 		FROM moderation_cases c LEFT JOIN users u ON u.id=c.subject_user_id AND u.college_id=c.college_id
 		WHERE c.college_id=$1 ORDER BY CASE c.state WHEN 'open' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END,c.created_at,c.id LIMIT 200`, s.CollegeID)
@@ -169,31 +172,37 @@ func (h *Handler) decideCase(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, http.StatusForbidden, "content_action_requires_admin", "only a campus administrator can hide reported content", nil)
 			return
 		}
-		if source != "project" {
+		if source != "project" && source != "campus_test" {
 			h.fail(w, r, http.StatusConflict, "content_action_unavailable", "reported messages require a separate privacy review before removal", nil)
-			return
-		}
-		var targetType, targetID string
-		err = tx.QueryRow(ctx, `SELECT CASE WHEN update_id IS NOT NULL THEN 'update' WHEN comment_id IS NOT NULL THEN 'comment' WHEN discussion_id IS NOT NULL THEN 'discussion' ELSE 'task' END,
-			COALESCE(update_id,comment_id,discussion_id,task_id)::text FROM project_content_reports WHERE id=$1 AND college_id=$2`, reportID, s.CollegeID).Scan(&targetType, &targetID)
-		if err != nil {
-			h.err.Handle(w, r, err)
 			return
 		}
 		var previousState string
 		var hiddenAt time.Time
-		switch targetType {
-		case "update":
+		if source == "campus_test" {
 			previousState = "visible"
-			err = tx.QueryRow(ctx, `UPDATE project_updates SET deleted_at=now() WHERE id=$1 AND college_id=$2 AND deleted_at IS NULL RETURNING deleted_at`, targetID, s.CollegeID).Scan(&hiddenAt)
-		case "comment":
-			previousState = "visible"
-			err = tx.QueryRow(ctx, `UPDATE project_comments SET deleted_at=now() WHERE id=$1 AND college_id=$2 AND deleted_at IS NULL RETURNING deleted_at`, targetID, s.CollegeID).Scan(&hiddenAt)
-		case "discussion":
-			err = tx.QueryRow(ctx, `UPDATE project_discussions SET status='hidden',updated_at=now(),version=version+1 WHERE id=$1 AND college_id=$2 AND status IN ('open','locked') RETURNING status`, targetID, s.CollegeID).Scan(&previousState)
-			hiddenAt = time.Now().UTC()
-		default:
-			err = pgx.ErrNoRows
+			hiddenAt = time.Now().UTC().Truncate(time.Microsecond)
+			err = updateTestModeration(ctx, tx, reportID, s.CollegeID, nil, &hiddenAt)
+		} else {
+			var targetType, targetID string
+			err = tx.QueryRow(ctx, `SELECT CASE WHEN update_id IS NOT NULL THEN 'update' WHEN comment_id IS NOT NULL THEN 'comment' WHEN discussion_id IS NOT NULL THEN 'discussion' ELSE 'task' END,
+				COALESCE(update_id,comment_id,discussion_id,task_id)::text FROM project_content_reports WHERE id=$1 AND college_id=$2`, reportID, s.CollegeID).Scan(&targetType, &targetID)
+			if err != nil {
+				h.err.Handle(w, r, err)
+				return
+			}
+			switch targetType {
+			case "update":
+				previousState = "visible"
+				err = tx.QueryRow(ctx, `UPDATE project_updates SET deleted_at=now() WHERE id=$1 AND college_id=$2 AND deleted_at IS NULL RETURNING deleted_at`, targetID, s.CollegeID).Scan(&hiddenAt)
+			case "comment":
+				previousState = "visible"
+				err = tx.QueryRow(ctx, `UPDATE project_comments SET deleted_at=now() WHERE id=$1 AND college_id=$2 AND deleted_at IS NULL RETURNING deleted_at`, targetID, s.CollegeID).Scan(&hiddenAt)
+			case "discussion":
+				err = tx.QueryRow(ctx, `UPDATE project_discussions SET status='hidden',updated_at=now(),version=version+1 WHERE id=$1 AND college_id=$2 AND status IN ('open','locked') RETURNING status`, targetID, s.CollegeID).Scan(&previousState)
+				hiddenAt = time.Now().UTC()
+			default:
+				err = pgx.ErrNoRows
+			}
 		}
 		if err != nil {
 			if err == pgx.ErrNoRows {
@@ -437,6 +446,12 @@ func (h *Handler) decideAppeal(w http.ResponseWriter, r *http.Request) {
 			h.fail(w, r, http.StatusConflict, "appeal_reversal_unavailable", "this case has no restorable content action", err)
 			return
 		}
+		if source == "campus_test" {
+			if hiddenAt == nil || updateTestModeration(ctx, tx, reportID, s.CollegeID, hiddenAt, nil) != nil {
+				h.fail(w, r, http.StatusConflict, "appeal_reversal_unavailable", "content changed after moderation and was not restored", nil)
+				return
+			}
+		}
 		if source == "project" && hiddenAt != nil {
 			var targetType, targetID string
 			err = tx.QueryRow(ctx, `SELECT CASE WHEN update_id IS NOT NULL THEN 'update' WHEN comment_id IS NOT NULL THEN 'comment' WHEN discussion_id IS NOT NULL THEN 'discussion' ELSE 'task' END,
@@ -476,6 +491,24 @@ func (h *Handler) decideAppeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = response.OK(w, map[string]string{"case_id": caseID, "state": in.Decision})
+}
+
+func updateTestModeration(ctx context.Context, tx pgx.Tx, report, college string, from, to *time.Time) error {
+	tag, err := tx.Exec(ctx, `WITH target AS (
+		SELECT discussion_id,comment_id FROM project_content_reports
+		WHERE id=$1 AND college_id=$2 AND project_id IS NULL
+	), posts AS (
+		UPDATE project_discussions SET hidden_at=$3 FROM target
+		WHERE id=target.discussion_id AND college_id=$2 AND is_test_post AND hidden_at IS NOT DISTINCT FROM $4 RETURNING id
+	), comments AS (
+		UPDATE project_comments SET deleted_at=$3 FROM target
+		WHERE id=target.comment_id AND college_id=$2 AND project_id IS NULL AND deleted_at IS NOT DISTINCT FROM $4 RETURNING id
+	)
+	SELECT id FROM posts UNION ALL SELECT id FROM comments`, report, college, to, from)
+	if err == nil && tag.RowsAffected() != 1 {
+		return pgx.ErrNoRows
+	}
+	return err
 }
 
 func (h *Handler) reportSummary(w http.ResponseWriter, r *http.Request) {
@@ -895,7 +928,10 @@ func (h *Handler) createPrivacyRequest(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	if in.Type == "export" {
 		var data string
-		err = h.pool.QueryRow(r.Context(), `SELECT jsonb_build_object('account',jsonb_build_object('id',u.id,'email',u.email_normalized,'display_name',u.display_name,'handle',u.handle,'profile',u.profile),'consents',COALESCE((SELECT jsonb_agg(jsonb_build_object('purpose',purpose,'policy_version',policy_version,'granted_at',granted_at,'revoked_at',revoked_at) ORDER BY granted_at) FROM consent_records WHERE user_id=u.id),'[]'::jsonb),'project_memberships',COALESCE((SELECT jsonb_agg(jsonb_build_object('project_id',p.id,'title',p.title,'role',pm.role,'joined_at',pm.joined_at) ORDER BY p.title) FROM project_members pm JOIN projects p ON p.id=pm.project_id AND p.college_id=pm.college_id WHERE pm.user_id=u.id),'[]'::jsonb))::text FROM users u WHERE u.id=$1`, s.UserID).Scan(&data)
+		err = h.pool.QueryRow(r.Context(), `SELECT jsonb_build_object('account',jsonb_build_object('id',u.id,'email',u.email_normalized,'display_name',u.display_name,'handle',u.handle,'profile',u.profile),'consents',COALESCE((SELECT jsonb_agg(jsonb_build_object('purpose',purpose,'policy_version',policy_version,'granted_at',granted_at,'revoked_at',revoked_at) ORDER BY granted_at) FROM consent_records WHERE user_id=u.id),'[]'::jsonb),'project_memberships',COALESCE((SELECT jsonb_agg(jsonb_build_object('project_id',p.id,'title',p.title,'role',pm.role,'joined_at',pm.joined_at) ORDER BY p.title) FROM project_members pm JOIN projects p ON p.id=pm.project_id AND p.college_id=pm.college_id WHERE pm.user_id=u.id),'[]'::jsonb),
+			'campus_test_posts',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'title',p.title,'task',p.body,'demo_url',p.demo_url,'created_at',p.created_at) ORDER BY p.created_at) FROM project_discussions p WHERE p.is_test_post AND p.author_id=u.id),'[]'::jsonb),
+			'campus_test_feedback',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',f.id,'note',f.body,'outcome',f.testing_outcome,'created_at',f.created_at) ORDER BY f.created_at) FROM project_comments f WHERE f.test_kind='feedback' AND f.author_id=u.id),'[]'::jsonb),
+			'campus_test_replies',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',r.id,'body',r.body,'kind',r.testing_action,'created_at',r.created_at) ORDER BY r.created_at) FROM project_comments r WHERE r.test_kind='reply' AND r.author_id=u.id),'[]'::jsonb))::text FROM users u WHERE u.id=$1`, s.UserID).Scan(&data)
 		if err != nil {
 			h.err.Handle(w, r, err)
 			return
@@ -1126,10 +1162,16 @@ func (h *Handler) executeDeletionRequest(w http.ResponseWriter, r *http.Request)
 		args []any
 	}{
 		{`UPDATE project_updates SET body='[removed by account deletion]',deleted_at=COALESCE(deleted_at,now()),edited_at=now(),version=version+1 WHERE author_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
-		{`UPDATE project_comments SET body='[removed by account deletion]',deleted_at=COALESCE(deleted_at,now()),edited_at=now(),version=version+1 WHERE author_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
-		{`UPDATE project_discussions SET body='[removed by account deletion]',status='hidden',edited_at=now(),updated_at=now(),version=version+1 WHERE author_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
+		{`UPDATE project_comments SET body='[removed by account deletion]',deleted_at=COALESCE(deleted_at,now()),edited_at=now(),version=version+1 WHERE author_id=$1 AND college_id=$2 AND project_id IS NOT NULL`, []any{userID, s.CollegeID}},
+		{`UPDATE project_discussions SET body='[removed by account deletion]',status='hidden',edited_at=now(),updated_at=now(),version=version+1 WHERE author_id=$1 AND college_id=$2 AND project_id IS NOT NULL`, []any{userID, s.CollegeID}},
 		{`UPDATE project_tasks SET description='[removed by account deletion]',updated_at=now(),version=version+1 WHERE created_by=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
 		{`UPDATE conversation_messages SET body='[removed by account deletion]' WHERE sender_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
+		{`UPDATE project_discussions SET title='[removed]',body='[removed]',demo_url='https://example.invalid',testing_project_id=NULL,
+			hidden_at=now(),version=version+1,updated_at=now() WHERE is_test_post AND author_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
+		{`UPDATE project_comments SET body='[removed]',provider_url=NULL,binding_id=NULL,deleted_at=now(),version=version+1,
+			testing_updated_at=CASE WHEN test_kind='feedback' THEN now() END
+			WHERE project_id IS NULL AND author_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},
+		{`UPDATE project_content_reports SET details='[removed]' WHERE reporter_id=$1 AND college_id=$2 AND project_id IS NULL`, []any{userID, s.CollegeID}},
 		{`DELETE FROM staff_credentials WHERE user_id=$1 AND NOT platform_admin`, []any{userID}},
 		{`UPDATE projects SET visibility='private',version=version+1,updated_at=now() WHERE created_by=$1 AND college_id=$2 AND visibility='public'`, []any{userID, s.CollegeID}},
 		{`DELETE FROM portfolio_share_grants WHERE user_id=$1 AND college_id=$2`, []any{userID, s.CollegeID}},

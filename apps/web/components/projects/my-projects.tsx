@@ -113,7 +113,7 @@ export function MyProjects() {
             No projects yet
           </h2>
           <p className="text-sm leading-[21px] text-muted max-w-[500px] m-0">
-            Connect GitHub and choose an administered repository to import it as a private project.
+            Choose a GitHub repository you administer to add it to My Projects.
           </p>
           <a
             className="inline-flex min-h-11 items-center justify-center rounded-lg px-[18px] py-2 text-sm font-medium no-underline border border-primary bg-primary text-on-primary hover:opacity-90"

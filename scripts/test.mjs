@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, readdirSync, readFileSync, rmSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -180,10 +180,9 @@ function testApplicationEnv() {
     SMTP_TLS_MODE: 'none',
     SMTP_USERNAME: '',
     SMTP_PASSWORD: '',
-    GITHUB_APP_ID: '',
-    GITHUB_APP_SLUG: '',
-    GITHUB_APP_PRIVATE_KEY_PATH: '',
-    GITHUB_APP_WEBHOOK_SECRET: '',
+    GITHUB_APP_ID: '170001',
+    GITHUB_APP_SLUG: 'peergit-browser-fixture',
+    GITHUB_APP_WEBHOOK_SECRET: 'synthetic-fixture-secret-not-used-by-github',
     RESEND_API_KEY: '',
     RESEND_WEBHOOK_SECRET: '',
     OBJECT_ENDPOINT: 'http://127.0.0.1:8333',
@@ -236,6 +235,9 @@ async function startTestAPIAndWorker() {
   await run('go', ['build', '-o', apiBinary, './cmd/api']);
   await run('go', ['build', '-o', workerBinary, './cmd/worker']);
   const childEnv = testApplicationEnv();
+  const appKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' } });
+  childEnv.GITHUB_APP_PRIVATE_KEY_PATH = join(temporary, 'github-fixture.pem');
+  writeFileSync(childEnv.GITHUB_APP_PRIVATE_KEY_PATH, appKey.privateKey, { mode: 0o600 });
   apiProcess = startHostProcess(apiBinary, apiLogPath, childEnv);
   await waitForAPI();
   workerProcess = startHostProcess(workerBinary, workerLogPath, childEnv);
