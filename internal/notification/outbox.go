@@ -20,8 +20,14 @@ type eventPayload struct {
 	UserID         string `json:"user_id"`
 	ActorID        string `json:"actor_id"`
 	ConversationID string `json:"conversation_id"`
+	TestPostID     string `json:"test_post_id"`
+	TestFeedbackID string `json:"test_feedback_id"`
+	TestReplyID    string `json:"test_reply_id"`
 }
-type recipient struct{ userID, category, title, body, projectID, applicationID string }
+type recipient struct {
+	userID, category, title, body, projectID, applicationID string
+	testPostID, testFeedbackID, testReplyID                 string
+}
 
 func OutboxHandler(pool *pgxpool.Pool, mail Mail) outbox.Handler {
 	return func(ctx context.Context, d outbox.Delivery) error {
@@ -50,14 +56,17 @@ func OutboxHandler(pool *pgxpool.Pool, mail Mail) outbox.Handler {
 				return err
 			}
 			var notificationID string
-			err = tx.QueryRow(ctx, `INSERT INTO notifications(college_id,user_id,source_event_id,sequence,category,event_type,title,body,project_id,application_id)
-				SELECT $1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,'')::uuid,NULLIF($10,'')::uuid WHERE EXISTS(SELECT 1 FROM users u WHERE u.id=$2 AND u.college_id=$1 AND u.status='active')
-				ON CONFLICT(source_event_id,user_id) DO NOTHING RETURNING id::text`, d.TenantID, item.userID, d.EventID, sequence, item.category, d.EventType, item.title, item.body, item.projectID, item.applicationID).Scan(&notificationID)
+			err = tx.QueryRow(ctx, `INSERT INTO notifications(college_id,user_id,source_event_id,sequence,category,event_type,title,body,project_id,application_id,test_post_id,test_feedback_id,test_reply_id)
+				SELECT $1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,'')::uuid,NULLIF($10,'')::uuid,NULLIF($11,'')::uuid,NULLIF($12,'')::uuid,NULLIF($13,'')::uuid WHERE EXISTS(SELECT 1 FROM users u WHERE u.id=$2 AND u.college_id=$1 AND u.status='active')
+				ON CONFLICT(source_event_id,user_id) DO NOTHING RETURNING id::text`, d.TenantID, item.userID, d.EventID, sequence, item.category, d.EventType, item.title, item.body, item.projectID, item.applicationID, item.testPostID, item.testFeedbackID, item.testReplyID).Scan(&notificationID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return err
+			}
+			if item.testPostID != "" {
+				continue
 			}
 			if item.category == "applications" {
 				_, err = tx.Exec(ctx, `INSERT INTO notification_preferences(college_id,user_id,category,email_enabled) VALUES($1,$2,'applications',true) ON CONFLICT DO NOTHING`, d.TenantID, item.userID)
@@ -106,6 +115,35 @@ func notificationRecipients(ctx context.Context, pool *pgxpool.Pool, d outbox.De
 		return nil, errors.New("notification event payload is invalid")
 	}
 	switch d.EventType {
+	case "campus_test.feedback", "campus_test.reply", "campus_test.request_retest", "campus_test.fixed", "campus_test.still_stuck", "campus_test.close":
+		rows, err := pool.Query(ctx, `SELECT DISTINCT candidate.user_id::text FROM project_discussions p
+			JOIN project_comments f ON f.test_kind='feedback' AND f.discussion_id=p.id AND f.college_id=p.college_id
+			CROSS JOIN LATERAL (VALUES (p.author_id),(f.author_id)) candidate(user_id)
+			WHERE p.college_id=$1 AND p.id=$2 AND f.id=$3 AND candidate.user_id<>$4
+			AND ($6<>'campus_test.request_retest' OR candidate.user_id=f.author_id)
+			AND campus_test_student($1,candidate.user_id) AND NOT campus_test_blocked($1,candidate.user_id,$4)
+			AND campus_test_visible($1,candidate.user_id,p.id,f.id,NULLIF($5,'')::uuid)
+			AND EXISTS(SELECT 1 FROM consent_records WHERE user_id=candidate.user_id AND purpose='terms' AND revoked_at IS NULL)
+			AND EXISTS(SELECT 1 FROM consent_records WHERE user_id=candidate.user_id AND purpose='privacy' AND revoked_at IS NULL)`,
+			d.TenantID, p.TestPostID, p.TestFeedbackID, p.ActorID, p.TestReplyID, d.EventType)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		title := "Campus testing update"
+		if d.EventType == "campus_test.request_retest" {
+			title = "Retest requested"
+		}
+		items := []recipient{}
+		for rows.Next() {
+			var user string
+			if err = rows.Scan(&user); err != nil {
+				return nil, err
+			}
+			items = append(items, recipient{userID: user, category: "project_activity", title: title, body: "Open campus testing to see the latest activity.",
+				testPostID: p.TestPostID, testFeedbackID: p.TestFeedbackID, testReplyID: p.TestReplyID})
+		}
+		return items, rows.Err()
 	case "conversation.message.created":
 		if p.ConversationID == "" || p.ActorID == "" {
 			return nil, errors.New("conversation message notification is missing its context")

@@ -50,16 +50,18 @@ func (h *Handler) current(w http.ResponseWriter, r *http.Request) (identity.Sess
 }
 
 type inboxItem struct {
-	ID            string     `json:"id"`
-	Sequence      int64      `json:"sequence"`
-	Category      string     `json:"category"`
-	EventType     string     `json:"event_type"`
-	Title         string     `json:"title"`
-	Body          string     `json:"body"`
-	ProjectID     string     `json:"project_id,omitempty"`
-	ApplicationID string     `json:"application_id,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	ReadAt        *time.Time `json:"read_at,omitempty"`
+	ID             string     `json:"id"`
+	Sequence       int64      `json:"sequence"`
+	Category       string     `json:"category"`
+	EventType      string     `json:"event_type"`
+	Title          string     `json:"title"`
+	Body           string     `json:"body"`
+	ProjectID      string     `json:"project_id,omitempty"`
+	ApplicationID  string     `json:"application_id,omitempty"`
+	TestPostID     string     `json:"test_post_id,omitempty"`
+	TestFeedbackID string     `json:"test_feedback_id,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ReadAt         *time.Time `json:"read_at,omitempty"`
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
@@ -86,10 +88,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	unread := r.URL.Query().Get("filter") == "unread"
-	rows, err := h.pool.Query(r.Context(), `SELECT n.id::text,n.sequence,n.category,n.event_type,n.title,n.body,COALESCE(n.project_id::text,''),COALESCE(n.application_id::text,''),n.created_at,n.read_at
+	rows, err := h.pool.Query(r.Context(), `SELECT n.id::text,n.sequence,n.category,n.event_type,n.title,n.body,COALESCE(n.project_id::text,''),COALESCE(n.application_id::text,''),COALESCE(n.test_post_id::text,''),COALESCE(n.test_feedback_id::text,''),n.created_at,n.read_at
 		FROM notifications n WHERE n.college_id=$1 AND n.user_id=$2 AND n.sequence<$3 AND (NOT $4 OR n.read_at IS NULL)
 		AND ((n.project_id IS NULL OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.college_id=n.college_id AND m.user_id=n.user_id)) OR (n.application_id IS NOT NULL AND EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.college_id=n.college_id AND a.applicant_user_id=n.user_id)))
 		AND (n.application_id IS NULL OR EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.college_id=n.college_id AND a.applicant_user_id=n.user_id) OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id))
+		AND (n.test_post_id IS NULL OR (campus_test_student(n.college_id,n.user_id) AND campus_test_visible(n.college_id,n.user_id,n.test_post_id,n.test_feedback_id,n.test_reply_id)))
 		ORDER BY n.sequence DESC LIMIT $5`, s.CollegeID, s.UserID, afterOrMax(after), unread, limit+1)
 	if err != nil {
 		http.Error(w, "notifications unavailable", http.StatusServiceUnavailable)
@@ -99,7 +102,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	items := make([]inboxItem, 0, limit)
 	for rows.Next() {
 		var i inboxItem
-		if err = rows.Scan(&i.ID, &i.Sequence, &i.Category, &i.EventType, &i.Title, &i.Body, &i.ProjectID, &i.ApplicationID, &i.CreatedAt, &i.ReadAt); err != nil {
+		if err = rows.Scan(&i.ID, &i.Sequence, &i.Category, &i.EventType, &i.Title, &i.Body, &i.ProjectID, &i.ApplicationID, &i.TestPostID, &i.TestFeedbackID, &i.CreatedAt, &i.ReadAt); err != nil {
 			http.Error(w, "notifications unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -116,7 +119,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	var unreadCount int
 	var last int64
-	if err = h.pool.QueryRow(r.Context(), `SELECT (SELECT count(*) FROM notifications n WHERE n.college_id=$1 AND n.user_id=$2 AND n.read_at IS NULL AND ((n.project_id IS NULL OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) OR (n.application_id IS NOT NULL AND EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id))) AND (n.application_id IS NULL OR EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id) OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)))::int,COALESCE((SELECT last_sequence FROM notification_cursors WHERE college_id=$1 AND user_id=$2),0)`, s.CollegeID, s.UserID).Scan(&unreadCount, &last); err != nil {
+	if err = h.pool.QueryRow(r.Context(), `SELECT (SELECT count(*) FROM notifications n WHERE n.college_id=$1 AND n.user_id=$2 AND n.read_at IS NULL AND ((n.project_id IS NULL OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) OR (n.application_id IS NOT NULL AND EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id))) AND (n.application_id IS NULL OR EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id) OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) AND (n.test_post_id IS NULL OR (campus_test_student(n.college_id,n.user_id) AND campus_test_visible(n.college_id,n.user_id,n.test_post_id,n.test_feedback_id,n.test_reply_id))))::int,COALESCE((SELECT last_sequence FROM notification_cursors WHERE college_id=$1 AND user_id=$2),0)`, s.CollegeID, s.UserID).Scan(&unreadCount, &last); err != nil {
 		http.Error(w, "notifications unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -282,7 +285,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 			if _, err = h.pool.Exec(r.Context(), `UPDATE notification_stream_leases SET expires_at=clock_timestamp()+interval '40 seconds' WHERE id=$1`, lease); err != nil {
 				return
 			}
-			rows, e := h.pool.Query(r.Context(), `SELECT n.id::text,n.sequence FROM notifications n WHERE n.college_id=$1 AND n.user_id=$2 AND n.sequence>$3 AND ((n.project_id IS NULL OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) OR (n.application_id IS NOT NULL AND EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id))) AND (n.application_id IS NULL OR EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id) OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) ORDER BY n.sequence LIMIT 100`, s.CollegeID, s.UserID, after)
+			rows, e := h.pool.Query(r.Context(), `SELECT n.id::text,n.sequence FROM notifications n WHERE n.college_id=$1 AND n.user_id=$2 AND n.sequence>$3 AND ((n.project_id IS NULL OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) OR (n.application_id IS NOT NULL AND EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id))) AND (n.application_id IS NULL OR EXISTS(SELECT 1 FROM applications a WHERE a.id=n.application_id AND a.applicant_user_id=n.user_id) OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=n.project_id AND m.user_id=n.user_id)) AND (n.test_post_id IS NULL OR (campus_test_student(n.college_id,n.user_id) AND campus_test_visible(n.college_id,n.user_id,n.test_post_id,n.test_feedback_id,n.test_reply_id))) ORDER BY n.sequence LIMIT 100`, s.CollegeID, s.UserID, after)
 			if e != nil {
 				return
 			}

@@ -1,5 +1,5 @@
 // Package collaboration owns project updates, discussions, work planning, and
-// lightweight project save/follow actions.
+// campus app testing, and lightweight project save/follow actions.
 package collaboration
 
 import (
@@ -35,6 +35,7 @@ func NewHandler(pool *pgxpool.Pool, auth *identity.Handler, logger *slog.Logger,
 }
 
 func (h *Handler) Register(r chi.Router) {
+	h.registerAppPosts(r)
 	r.Group(func(api chi.Router) {
 		api.Use(h.auth.Middleware)
 		api.Get("/projects/{id}/updates", h.listUpdates)

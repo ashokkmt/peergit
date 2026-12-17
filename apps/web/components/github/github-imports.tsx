@@ -381,7 +381,7 @@ export function GitHubImports({ csrf }: { csrf: string }) {
                   disabled={busy}
                   onClick={() => void importRepository(repo)}
                 >
-                  Import privately
+                  Add to My Projects
                 </button>
               </li>
             ))}

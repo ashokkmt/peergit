@@ -32,13 +32,24 @@ CREATE TABLE notifications (
     application_id uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     read_at timestamptz,
+    test_post_id uuid,
+    test_feedback_id uuid,
+    test_reply_id uuid,
+    test_feedback_kind text GENERATED ALWAYS AS ('feedback'::text) STORED,
+    test_reply_kind text GENERATED ALWAYS AS ('reply'::text) STORED,
     UNIQUE (source_event_id, user_id),
     UNIQUE (college_id, user_id, sequence),
     UNIQUE (id, college_id, user_id),
     FOREIGN KEY (user_id, college_id) REFERENCES users(id, college_id) ON DELETE CASCADE,
     FOREIGN KEY (project_id, college_id) REFERENCES projects(id, college_id) ON DELETE CASCADE,
     FOREIGN KEY (application_id, college_id) REFERENCES applications(id, college_id) ON DELETE CASCADE,
-    CHECK ((category='applications' AND application_id IS NOT NULL) OR category='project_activity')
+    CHECK ((category='applications' AND application_id IS NOT NULL) OR category='project_activity'),
+    CHECK ((test_post_id IS NULL AND test_feedback_id IS NULL AND test_reply_id IS NULL) OR
+        (test_post_id IS NOT NULL AND test_feedback_id IS NOT NULL AND project_id IS NULL AND application_id IS NULL)),
+    FOREIGN KEY (test_feedback_id,test_post_id,college_id,test_feedback_kind)
+        REFERENCES project_comments(id,discussion_id,college_id,test_kind) ON DELETE CASCADE,
+    FOREIGN KEY (test_reply_id,test_feedback_id,test_post_id,college_id,test_reply_kind)
+        REFERENCES project_comments(id,parent_comment_id,discussion_id,college_id,test_kind) ON DELETE CASCADE
 );
 CREATE INDEX notifications_inbox_idx ON notifications(college_id,user_id,sequence DESC);
 CREATE INDEX notifications_unread_idx ON notifications(college_id,user_id,sequence DESC) WHERE read_at IS NULL;

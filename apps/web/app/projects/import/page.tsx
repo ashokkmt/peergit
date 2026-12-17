@@ -26,8 +26,7 @@ export default function ImportProjectPage() {
             Start a project
           </h1>
           <p className="text-sm leading-[21px] text-muted mt-1.5 mb-0">
-            Projects always start as private drafts. Publication and source access are configured
-            separately after creation.
+            Linked projects are added to My Projects. Choose when to share the project with campus; GitHub controls access to its source.
           </p>
         </div>
 

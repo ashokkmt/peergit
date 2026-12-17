@@ -140,19 +140,163 @@ async function runPhase8A(browser, baseURL, student, admin) {
   console.log('College administrator setup, faculty mail and MFA, course creation and scope, and student profile editing passed');
 }
 
+async function enrollTestingStudent(browser, baseURL) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 780 } });
+  await page.goto(baseURL + '/signup');
+  await page.getByRole('link', { name: /Continue with GitHub/ }).click();
+  await page.getByRole('heading', { name: 'Set up your PeerGit account' }).waitFor();
+  await page.locator('input[type="checkbox"]').nth(0).check();
+  await page.locator('input[type="checkbox"]').nth(1).check();
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await page.getByText('Your profile and consent choices are saved.').waitFor();
+  const email = `tester-${randomBytes(3).toString('hex')}@local.edu`;
+  await page.getByRole('textbox', { name: 'Campus email', exact: true }).fill(email);
+  await page.getByRole('button', { name: 'Send verification email' }).click();
+  let confirmation;
+  const deadline = Date.now() + 20_000;
+  while (!confirmation && Date.now() < deadline) {
+    const mail = await fetch('http://127.0.0.1:8025/view/latest.txt?query=' + encodeURIComponent('to:' + email));
+    if (mail.ok) confirmation = /https?:\/\/[^\s<>]+\/onboarding\/verify#token=[A-Za-z0-9_-]+/.exec(await mail.text())?.[0];
+    if (!confirmation) await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert(confirmation, 'the second student received a campus verification link');
+  await page.goto(confirmation);
+  await page.getByRole('button', { name: 'Confirm campus email' }).click();
+  await page.getByText('Campus email verified.').waitFor();
+  return page;
+}
+
+async function runCampusTesting(browser, baseURL, author) {
+  const tester = await enrollTestingStudent(browser, baseURL);
+  const demoURL = 'https://workshop.example.org/signup';
+  let fixed = false;
+  await tester.context().route(demoURL, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+    <html lang="en"><title>Workshop registration</title>
+    <form onsubmit="document.getElementById('complete').hidden=false; return false">
+      <label>Email <input type="email" required></label>
+      <button ${fixed ? '' : 'tabindex="-1"'}>Register</button>
+      <p id="complete" hidden>Registration complete</p>
+    </form></html>` }));
+  async function tryDemo(shouldWork) {
+    const opened = tester.context().waitForEvent('page');
+    const link = tester.getByRole('link', { name: 'Try the app' });
+    await link.focus();
+    await tester.keyboard.press('Enter');
+    const demo = await opened;
+    await demo.getByRole('textbox', { name: 'Email' }).fill('fixture@example.test');
+    await demo.keyboard.press('Tab');
+    assert.equal(await demo.evaluate(() => document.activeElement.textContent.trim() === 'Register'), shouldWork);
+    if (shouldWork) {
+      await demo.keyboard.press('Enter');
+      await demo.getByText('Registration complete').waitFor();
+    }
+    await demo.close();
+  }
+  async function exercise(title, projectID) {
+    fixed = false;
+    if (projectID) {
+      await author.goto(`${baseURL}/projects/${projectID}?tab=testing`);
+      await author.locator(`a[href="/app-posts/new?project=${projectID}"]`).click();
+    } else {
+      await author.goto(baseURL + '/feed');
+      await author.getByRole('link', { name: 'Ask classmates to test' }).click();
+    }
+    await author.getByLabel('Title', { exact: true }).fill(title);
+    await author.getByLabel('Live demo URL').fill(demoURL);
+    await author.getByLabel('What should classmates try?').fill('Register using only a keyboard.');
+    await author.getByRole('button', { name: 'Publish app post' }).click();
+    await author.getByRole('heading', { name: title }).waitFor();
+    const postURL = author.url();
+    assert(/^\/app-posts\/[0-9a-f-]{36}$/.test(new URL(postURL).pathname));
+    await tester.goto(baseURL + '/feed');
+    const card = tester.locator('article').filter({ has: tester.getByRole('link', { name: title, exact: true }) });
+    await card.getByText('Needs testers').waitFor();
+    await card.getByRole('link', { name: title, exact: true }).click();
+    await tester.getByText('workshop.example.org · opens in a new tab').waitFor();
+    assert(await tester.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await tryDemo(false);
+    await tester.getByRole('combobox', { name: 'Result', exact: true }).selectOption('got_stuck');
+    await tester.getByLabel('What happened?').fill('The Register button is skipped with Tab.');
+    await tester.getByRole('button', { name: 'Submit feedback' }).click();
+    await tester.getByRole('heading', { name: 'Feedback and retests' }).waitFor();
+    await author.goto(postURL);
+    const authorThread = author.locator('details').filter({ hasText: 'Got stuck' }).first();
+    await authorThread.locator('summary').first().click();
+    await authorThread.getByLabel('Reply', { exact: true }).fill('I can reproduce that with the keyboard.');
+    await authorThread.getByRole('button', { name: 'Send reply' }).click();
+    await authorThread.getByText('I can reproduce that with the keyboard.').waitFor();
+    fixed = true;
+    const retestForm = authorThread.locator('form').filter({ has: author.getByRole('button', { name: 'Request retest' }) });
+    await retestForm.getByLabel('What changed? (optional)').fill('The Register button is now reachable by Tab.');
+    if (projectID) await retestForm.getByLabel('GitHub issue or pull request (optional)').fill('https://github.com/fixture/workshop-browser/pull/42');
+    await retestForm.getByRole('button', { name: 'Request retest' }).click();
+    await authorThread.getByText('Retest requested · Round 1').waitFor();
+    await tester.goto(postURL);
+    const testerThread = tester.getByRole('region', { name: 'Testing feedback' }).locator(':scope > details');
+    await testerThread.locator('summary').first().click();
+    await testerThread.getByText('The Register button is now reachable by Tab.').waitFor();
+    if (projectID) assert.equal(await testerThread.getByRole('link', { name: 'Related GitHub record' }).getAttribute('href'), 'https://github.com/fixture/workshop-browser/pull/42');
+    await tryDemo(true);
+    await testerThread.getByRole('button', { name: 'Fixed for me' }).click();
+    await testerThread.getByText('Fixed for me · Round 1').waitFor();
+    await author.getByRole('button', { name: 'Close app post' }).click();
+    await author.getByText('New feedback is closed.', { exact: false }).waitFor();
+    if (projectID) {
+      await author.goto(`${baseURL}/projects/${projectID}?tab=settings`);
+      await author.getByRole('button', { name: 'Make private' }).click();
+      await author.getByText('Project made private.', { exact: false }).waitFor();
+      await tester.goto(postURL);
+      await tester.getByRole('heading', { name: title }).waitFor();
+      assert.equal(await tester.getByRole('link', { name: 'workshop-browser', exact: true }).count(), 0);
+      await tester.locator('details').filter({ hasText: 'Fixed for me' }).first().locator('summary').first().click();
+      await tester.getByText('Fixed for me · Round 1').waitFor();
+      assert.equal(await tester.getByRole('link', { name: 'Related GitHub record' }).count(), 0);
+    }
+  }
+
+  try {
+    await exercise('URL-only workshop test');
+    console.log('URL-only campus testing and keyboard retest passed');
+    await author.route('https://github.com/apps/peergit-browser-fixture/installations/new?*', async route => {
+      const state = new URL(route.request().url()).searchParams.get('state');
+      await route.fulfill({ status: 302, headers: { location: `${baseURL}/api/v1/github/installations/callback?installation_id=170002&state=${encodeURIComponent(state)}` } });
+    });
+    await author.goto(baseURL + '/account/github');
+    await author.getByRole('button', { name: 'Connect GitHub repository App', exact: true }).first().click();
+    await author.getByRole('button', { name: 'Add to My Projects' }).click();
+    await author.getByRole('heading', { name: 'workshop-browser', exact: true }).waitFor();
+    const projectID = new URL(author.url()).pathname.split('/').at(-1);
+    const project = await author.evaluate(async (id) => (await (await fetch('/api/v1/projects/' + id)).json()).data.project, projectID);
+    assert.equal(project.lifecycle, 'active');
+    assert.equal(project.visibility, 'private');
+    await author.goto(`${baseURL}/projects/${projectID}?tab=settings`);
+    await author.getByRole('button', { name: 'Share with campus' }).click();
+    await author.getByText('Project published to your campus.').waitFor();
+    await exercise('GitHub-linked workshop test', projectID);
+    console.log('Two verified students completed URL-only and GitHub-linked retests with keyboard testing and project access withdrawal');
+  } finally {
+    await tester.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CI ? {} : { channel: 'msedge' }) });
   const baseURL = process.env.PEERGIT_WEB_URL || 'http://127.0.0.1:3000';
   const githubProviderPort = Number(process.env.PEERGIT_FAKE_GITHUB_PORT || 8090);
   const providerOrigin = `http://127.0.0.1:${githubProviderPort}`;
   const identities = new Map();
+  let repositoryOwner;
+  const workshopRepo = { id: 170003, full_name: 'fixture/workshop-browser', default_branch: 'main',
+    visibility: 'public', private: false, permissions: { admin: true }, topics: [] };
   const provider = createServer(async (request, response) => {
     const url = new URL(request.url, providerOrigin);
     if (url.pathname === '/login/oauth/authorize') {
       const redirect = new URL(url.searchParams.get('redirect_uri'));
       const code = randomBytes(20).toString('hex');
       const id = Number(BigInt(`0x${randomBytes(6).toString('hex')}`));
-      identities.set(code, { id, login: `test_${id}`, email: `github-${id}@users.noreply.test`, challenge: url.searchParams.get('code_challenge') });
+      const user = url.searchParams.get('client_id') === 'peergit-e2e-repository-client' && repositoryOwner
+        ? repositoryOwner : { id, login: `test_${id}`, email: `github-${id}@users.noreply.test` };
+      identities.set(code, { ...user, challenge: url.searchParams.get('code_challenge') });
       redirect.searchParams.set('code', code);
       redirect.searchParams.set('state', url.searchParams.get('state'));
       response.writeHead(302, { Location: redirect.toString() }).end();
@@ -179,6 +323,22 @@ async function runPhase8A(browser, baseURL, student, admin) {
     }
     if (identity && url.pathname === '/user/emails') {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify([{ email: identity.email, primary: true, verified: true }]));
+      return;
+    }
+    const fixtures = {
+      '/app/installations/170002': { id: 170002, account: { id: 170004, login: 'fixture' }, target_type: 'User', repository_selection: 'selected', permissions: { contents: 'read' } },
+      '/app/installations/170002/access_tokens': { token: 'synthetic-workshop-installation-token' },
+      '/user/installations': { installations: [{ id: 170002 }] },
+      '/user/installations/170002/repositories': { repositories: [workshopRepo] },
+      '/repos/fixture/workshop-browser': workshopRepo,
+      '/repos/fixture/workshop-browser/commits': [],
+      '/repos/fixture/workshop-browser/issues': [],
+      '/repos/fixture/workshop-browser/pulls': [],
+      '/repos/fixture/workshop-browser/branches': [],
+      '/repos/fixture/workshop-browser/languages': { JavaScript: 64 },
+    };
+    if (Object.hasOwn(fixtures, url.pathname)) {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(fixtures[url.pathname]));
       return;
     }
     response.writeHead(404).end();
@@ -637,7 +797,7 @@ async function runPhase8A(browser, baseURL, student, admin) {
     await accountMenu.waitForURL(`${providerOrigin}/repository-authorize`);
     await accountMenu.goto(`${baseURL}/account/github`);
     await accountMenu.getByText('test-owner/fixture').waitFor();
-    await accountMenu.getByRole('button', { name: 'Import privately' }).click();
+    await accountMenu.getByRole('button', { name: 'Add to My Projects' }).click();
     await accountMenu.waitForURL(`${providerOrigin}/repository-authorize`);
     await accountMenu.goto(`${baseURL}/account/github`);
     let revokePrompt='';
@@ -944,7 +1104,7 @@ async function runPhase8A(browser, baseURL, student, admin) {
     await projectPage.getByRole('textbox', { name: 'Summary' }).fill('Updated summary');
     await projectPage.getByRole('button', { name: 'Save details' }).click();
     await projectPage.getByText('Project details saved.').waitFor();
-    await projectPage.getByRole('button', { name: 'Publish to campus' }).click();
+    await projectPage.getByRole('button', { name: 'Share with campus' }).click();
     await projectPage.getByText(/Project published to your campus/).waitFor();
     await projectPage.getByRole('button', { name: 'Make private' }).click();
     await projectPage.getByText('Project made private.').waitFor();
@@ -1080,7 +1240,9 @@ async function runPhase8A(browser, baseURL, student, admin) {
     await live.getByText('Campus email verified.').waitFor();
     await live.goto(`${baseURL}/onboarding`);
     await live.getByRole('heading', { name: 'Campus verified' }).waitFor();
+    repositoryOwner = [...identities.values()].at(-1);
     await runPhase8A(browser, baseURL, live, admin);
+    await runCampusTesting(browser, baseURL, live);
     await live.close();
     console.log('Fake GitHub OAuth, worker, Mailpit, link confirmation, and session refresh passed');
   } finally {

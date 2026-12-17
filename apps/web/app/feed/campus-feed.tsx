@@ -8,7 +8,7 @@ type FeedItem = {
   project_id: string;
   project_title: string;
   actor_name: string;
-  kind: "update" | "discussion";
+  kind: "update" | "discussion" | "test_post" | "project";
   summary: string;
   created_at: string;
 };
@@ -16,6 +16,10 @@ type FeedItem = {
 type FeedPageData = {
   items: FeedItem[];
   next_cursor?: string | null;
+};
+
+const feedLabels: Record<FeedItem["kind"], string> = {
+  update: "Project update", discussion: "Discussion", test_post: "Needs testers", project: "Campus project",
 };
 
 const errorText = "Campus activity could not be loaded. Check your campus access and retry.";
@@ -79,8 +83,7 @@ export function CampusFeed() {
             Project feed
           </h1>
           <p className="mb-0 mt-1.5 max-w-[60ch] text-sm leading-[21px] text-muted">
-            Updates and discussions shared across visible campus projects. Activity stays strictly
-            campus-scoped and never scores contributors.
+            Find shared projects, project updates, and apps that need testers on your campus.
           </p>
         </div>
 
@@ -102,6 +105,7 @@ export function CampusFeed() {
               </button>
             ))}
           </div>
+          <a className={secondaryBtnClass} href="/app-posts/new">Ask classmates to test</a>
           <a className={secondaryBtnClass} href="/explore">
             Search campus work
           </a>
@@ -142,7 +146,7 @@ export function CampusFeed() {
           </h2>
           <p className="m-0 max-w-[52ch] text-sm text-muted">
             {scope === "campus"
-              ? "New project updates and discussions will appear here when teams share them."
+              ? "Shared projects and test requests will appear here when classmates publish them."
               : "Following uses your current project follows and respects each project's visibility."}
           </p>
           <a
@@ -174,7 +178,7 @@ export function CampusFeed() {
                         : "border-hairline bg-raised text-on-surface"
                     }`}
                   >
-                    {item.kind === "update" ? "Project update" : "Discussion"}
+                    {feedLabels[item.kind]}
                   </span>
                   <span className="font-medium text-on-surface">{item.actor_name}</span>
                 </div>
@@ -186,7 +190,7 @@ export function CampusFeed() {
               <h2 className="m-0 text-lg font-semibold leading-6 tracking-[-0.01em]">
                 <a
                   className="text-on-surface no-underline hover:text-link hover:underline"
-                  href={`/projects/${item.project_id}`}
+                  href={item.kind === "test_post" ? `/app-posts/${item.id}` : `/projects/${item.project_id}`}
                 >
                   {item.project_title}
                 </a>
@@ -197,18 +201,26 @@ export function CampusFeed() {
               </p>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3 text-xs">
-                <a
-                  className="font-medium text-link no-underline hover:underline"
-                  href={`/projects/${item.project_id}?tab=work`}
-                >
-                  Open project updates →
-                </a>
-                <a
-                  className="font-medium text-muted no-underline hover:text-on-surface"
-                  href={`/projects/${item.project_id}`}
-                >
-                  View repository
-                </a>
+                {item.kind === "test_post" ? (
+                  <a className="font-medium text-link hover:underline" href={`/app-posts/${item.id}`}>Open app post →</a>
+                ) : item.kind === "project" ? (
+                  <a className="font-medium text-link hover:underline" href={`/projects/${item.project_id}`}>View project →</a>
+                ) : (
+                  <>
+                    <a
+                      className="font-medium text-link no-underline hover:underline"
+                      href={`/projects/${item.project_id}?tab=work`}
+                    >
+                      Open project updates →
+                    </a>
+                    <a
+                      className="font-medium text-muted no-underline hover:text-on-surface"
+                      href={`/projects/${item.project_id}`}
+                    >
+                      View repository
+                    </a>
+                  </>
+                )}
               </div>
             </article>
           ))}

@@ -215,8 +215,20 @@ func (h *Handler) feed(w http.ResponseWriter, r *http.Request) {
 		WHERE ((p.lifecycle='active' AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records sc WHERE sc.user_id=p.created_by AND sc.purpose='portfolio' AND sc.revoked_at IS NULL))))
 			 OR EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$2))
 		AND ($3<>'following' OR EXISTS(SELECT 1 FROM project_follows pf WHERE pf.college_id=$1 AND pf.user_id=$2 AND pf.project_id=p.id))
+		UNION ALL
+		SELECT p.id,p.id,p.title,p.created_by,'project',p.summary,p.campus_shared_at
+		FROM projects p WHERE p.college_id=$1 AND p.campus_shared_at IS NOT NULL
+		AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS(SELECT 1 FROM consent_records c
+			WHERE c.user_id=p.created_by AND c.purpose='portfolio' AND c.revoked_at IS NULL)))
+		AND EXISTS(SELECT 1 FROM repositories r WHERE r.project_id=p.id AND r.college_id=p.college_id)
+		AND ($3='campus' OR EXISTS(SELECT 1 FROM project_follows pf WHERE pf.college_id=$1 AND pf.user_id=$2 AND pf.project_id=p.id))
+		UNION ALL
+		SELECT p.id,cp.id,p.title,p.author_id,'test_post',p.body,p.created_at
+		FROM project_discussions p LEFT JOIN campus_shared_repositories cp ON cp.id=p.testing_project_id AND cp.college_id=p.college_id
+		WHERE $3='campus' AND p.college_id=$1 AND p.is_test_post AND p.closed_at IS NULL
+		AND campus_test_student($1,$2) AND campus_test_visible($1,$2,p.id,NULL,NULL)
 		)
-		SELECT v.id::text,v.project_id::text,v.project_title,v.actor_id::text,u.display_name,v.kind,v.summary,v.created_at
+		SELECT v.id::text,COALESCE(v.project_id::text,''),v.project_title,v.actor_id::text,u.display_name,v.kind,v.summary,v.created_at
 		FROM visible v JOIN users u ON u.id=v.actor_id AND u.college_id=$1 AND u.status='active'
 		WHERE ($4::timestamptz IS NULL OR (v.created_at,v.id)<($4,$5::uuid))
 		ORDER BY v.created_at DESC,v.id DESC LIMIT $6`, s.CollegeID, s.UserID, scope, nullableTimePoint(point), nullableIDPoint(point), discoveryPageSize+1)

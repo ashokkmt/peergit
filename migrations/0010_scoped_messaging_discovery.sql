@@ -282,3 +282,52 @@ FROM (
     HAVING count(DISTINCT e.actor_id) >= 2
 ) active_projects
 GROUP BY college_id;
+
+CREATE FUNCTION campus_test_blocked(campus uuid, first_user uuid, second_user uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM user_blocks b WHERE b.college_id=campus
+        AND ((b.blocker_id=first_user AND b.blocked_id=second_user) OR (b.blocker_id=second_user AND b.blocked_id=first_user)));
+$$;
+
+CREATE FUNCTION campus_test_student(campus uuid, actor uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM users u JOIN colleges c ON c.id=u.college_id AND c.status='active'
+        JOIN campus_verifications v ON v.college_id=c.id AND v.user_id=u.id AND v.revoked_at IS NULL
+        WHERE u.id=actor AND u.college_id=campus AND u.status='active' AND u.account_type='campus'
+          AND (v.source='administrator_review' OR EXISTS(SELECT 1 FROM campus_emails ce
+            JOIN college_domains d ON d.college_id=ce.college_id AND d.domain=split_part(ce.email_normalized,'@',2) AND d.verified_at IS NOT NULL
+            WHERE ce.id=v.campus_email_id AND ce.verified_at IS NOT NULL)));
+$$;
+
+CREATE FUNCTION campus_test_visible(campus uuid, actor uuid, post uuid, feedback uuid, reply uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM project_discussions p
+        LEFT JOIN project_comments f ON f.test_kind='feedback' AND f.id=feedback AND f.discussion_id=p.id AND f.college_id=p.college_id
+        LEFT JOIN project_comments r ON r.test_kind='reply' AND r.id=reply AND r.parent_comment_id=f.id AND r.college_id=p.college_id
+        WHERE p.is_test_post AND p.id=post AND p.college_id=campus AND p.hidden_at IS NULL
+          AND campus_test_student(campus,p.author_id)
+          AND NOT campus_test_blocked(campus,actor,p.author_id)
+          AND (feedback IS NULL OR (f.id IS NOT NULL AND f.deleted_at IS NULL AND NOT campus_test_blocked(campus,actor,f.author_id)
+            AND NOT campus_test_blocked(campus,p.author_id,f.author_id)))
+          AND (reply IS NULL OR (r.id IS NOT NULL AND r.deleted_at IS NULL AND NOT campus_test_blocked(campus,actor,r.author_id)
+            AND NOT campus_test_blocked(campus,p.author_id,r.author_id) AND NOT campus_test_blocked(campus,f.author_id,r.author_id))));
+$$;
+
+CREATE VIEW campus_shared_repositories AS
+    SELECT p.id,p.college_id,p.title,b.id AS binding_id,b.visibility AS github_visibility,b.owner_login,b.repository_name,b.installation_id
+    FROM projects p
+    JOIN repositories r ON r.project_id=p.id AND r.college_id=p.college_id
+    JOIN repository_bindings b ON b.repository_id=r.id AND b.college_id=p.college_id AND b.is_current AND b.access_state='active'
+    JOIN github_installations i ON i.id=b.installation_id AND i.college_id=p.college_id AND i.status='active'
+    WHERE p.campus_shared_at IS NOT NULL AND p.lifecycle='active' AND p.github_revoke_deadline IS NULL
+        AND (p.visibility='campus' OR (p.visibility='public' AND EXISTS (
+            SELECT 1 FROM consent_records c WHERE c.user_id=p.created_by AND c.purpose='portfolio' AND c.revoked_at IS NULL)));
+
+CREATE FUNCTION campus_test_provider_link(campus uuid, actor uuid, post uuid, binding uuid, link text) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT link FROM project_discussions p JOIN campus_shared_repositories cp ON cp.id=p.testing_project_id AND cp.college_id=p.college_id
+    WHERE p.is_test_post AND p.id=post AND p.college_id=campus AND cp.binding_id=binding
+      AND starts_with(link,'https://github.com/'||cp.owner_login||'/'||cp.repository_name||'/')
+      AND (cp.github_visibility='public' OR (
+        EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=cp.id AND m.college_id=campus AND m.user_id=actor)
+        AND EXISTS(SELECT 1 FROM github_installation_user_grants g WHERE g.college_id=campus AND g.user_id=actor
+          AND g.installation_id=cp.installation_id AND g.revoked_at IS NULL)));
+$$;

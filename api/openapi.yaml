@@ -700,6 +700,220 @@ paths:
       responses:
         '200': { description: Campus projects, team roles and consented student results }
         '403': { description: Campus access is required }
+  /api/v1/app-posts:
+    get:
+      operationId: listCampusAppPosts
+      summary: List open campus testing posts or posts for an eligible project
+      parameters:
+        - { in: query, name: cursor, schema: { type: string } }
+        - { in: query, name: project_id, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Campus-scoped result }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+    post:
+      operationId: createCampusAppPost
+      summary: Publish one live HTTPS demo and testing task
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [title, demo_url, task], properties: { title: { type: string, minLength: 3, maxLength: 120 }, demo_url: { type: string, format: uri, maxLength: 2048 }, task: { type: string, minLength: 3, maxLength: 2000 }, project_id: { type: string, format: uuid } } }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/projects:
+    get:
+      operationId: listAttachableCampusAppProjects
+      summary: List shared GitHub projects you can attach
+      parameters:
+        - { in: query, name: cursor, schema: { type: string } }
+      responses:
+        '200': { description: Campus-scoped result }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+  /api/v1/app-posts/{post}:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getCampusAppPost
+      summary: Read a campus testing post and its current attachment
+      responses:
+        '200': { description: Campus-scoped result }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+  /api/v1/app-posts/{post}/project:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+    patch:
+      operationId: setCampusAppProject
+      summary: Attach or detach a project as the post author
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: { type: integer, minimum: 1 }, project_id: { type: string, description: Campus project UUID or empty string to detach } } }
+      responses:
+        '200': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/close:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: closeCampusAppPost
+      summary: Close initial feedback while preserving threads
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [version], properties: { version: { type: integer, minimum: 1 } } }
+      responses:
+        '200': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/feedback:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listCampusAppFeedback
+      summary: Read feedback visible to the current classmate
+      parameters:
+        - { in: query, name: cursor, schema: { type: string } }
+        - { in: query, name: thread, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Campus-scoped result }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+    post:
+      operationId: createCampusAppFeedback
+      summary: Submit one initial result per tester
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [outcome], properties: { outcome: { type: string, enum: [worked, got_stuck, suggestion] }, note: { type: string, maxLength: 2000 }, provider_url: { type: string } } }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/reports:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: reportCampusAppContent
+      summary: Send a post, feedback, or reply report to campus moderation
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 5, maxLength: 1000 }, feedback_id: { type: string, format: uuid }, reply_id: { type: string, format: uuid } } }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/feedback/{feedback}/replies:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: feedback, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listCampusAppReplies
+      summary: Read thread replies in chronological order
+      parameters:
+        - { in: query, name: cursor, schema: { type: string } }
+      responses:
+        '200': { description: Campus-scoped result }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+    post:
+      operationId: replyToCampusAppFeedback
+      summary: Add an idempotent reply
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampusTestReplyInput' }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/feedback/{feedback}/retest:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: feedback, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: requestCampusAppRetest
+      summary: Request the next retest round as the post author
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampusTestReplyInput' }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/feedback/{feedback}/verdict:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: feedback, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: recordCampusAppVerdict
+      summary: Record the original tester’s verdict for the current round
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { allOf: [{ $ref: '#/components/schemas/CampusTestReplyInput' }, { type: object, required: [verdict] }] }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+  /api/v1/app-posts/{post}/feedback/{feedback}/close:
+    parameters:
+      - { in: path, name: post, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: feedback, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: closeCampusAppFeedback
+      summary: Close the thread as the post author or original tester
+      parameters:
+        - { $ref: '#/components/parameters/CsrfToken' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CampusTestReplyInput' }
+      responses:
+        '201': { description: Saved testing content }
+        '403': { description: Campus consent or action authorization required }
+        '404': { description: Testing content or project is unavailable }
+        '409': { description: Conflict with the current testing state }
+
   /api/v1/admin/governance/cases:
     get:
       operationId: listModerationCases
@@ -953,6 +1167,15 @@ components:
       in: cookie
       name: __Host-peergit_session
   schemas:
+    CampusTestReplyInput:
+      type: object
+      required: [client_reply_id, version]
+      properties:
+        client_reply_id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        body: { type: string, maxLength: 2000 }
+        provider_url: { type: string }
+        verdict: { type: string, enum: [fixed, still_stuck] }
     EventCreate:
       type: object
       required: [organization_id, title, summary, starts_at, ends_at, registration_opens_at, registration_closes_at, team_deadline, submission_deadline, capacity, team_min, team_max]

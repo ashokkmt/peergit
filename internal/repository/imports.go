@@ -671,7 +671,7 @@ func (h *Handler) completeGitHubImport(w http.ResponseWriter, r *http.Request, c
 	summary := importedProjectSummary(selected.Description, selected.FullName)
 	slug := fmt.Sprintf("github-%d", repositoryID)
 	var projectID, localRepository, bindingID string
-	err = tx.QueryRow(ctx, `INSERT INTO projects(college_id,slug,title,summary,description,project_type,visibility,lifecycle,created_by) VALUES($1,$2,$3,$4,$5,'open_source','private','draft',$6) RETURNING id::text`, s.CollegeID, slug, title, summary, truncate(selected.Description, 12000), s.UserID).Scan(&projectID)
+	err = tx.QueryRow(ctx, `INSERT INTO projects(college_id,slug,title,summary,description,project_type,visibility,lifecycle,created_by) VALUES($1,$2,$3,$4,$5,'open_source','private','active',$6) RETURNING id::text`, s.CollegeID, slug, title, summary, truncate(selected.Description, 12000), s.UserID).Scan(&projectID)
 	if err != nil {
 		return err
 	}

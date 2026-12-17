@@ -1,7 +1,7 @@
 CREATE TABLE moderation_cases (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     college_id uuid NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
-    source_type text NOT NULL CHECK (source_type IN ('project','message','mentorship')),
+    source_type text NOT NULL CHECK (source_type IN ('project','message','mentorship','campus_test')),
     source_report_id uuid NOT NULL,
     subject_user_id uuid,
     assigned_to uuid,
@@ -178,14 +178,15 @@ BEGIN
     IF NEW.update_id IS NOT NULL THEN
         SELECT author_id INTO target_user FROM project_updates WHERE id=NEW.update_id AND project_id=NEW.project_id;
     ELSIF NEW.comment_id IS NOT NULL THEN
-        SELECT author_id INTO target_user FROM project_comments WHERE id=NEW.comment_id AND project_id=NEW.project_id;
+        SELECT author_id INTO target_user FROM project_comments WHERE id=NEW.comment_id AND college_id=NEW.college_id;
     ELSIF NEW.discussion_id IS NOT NULL THEN
-        SELECT author_id INTO target_user FROM project_discussions WHERE id=NEW.discussion_id AND project_id=NEW.project_id;
+        SELECT author_id INTO target_user FROM project_discussions WHERE id=NEW.discussion_id AND college_id=NEW.college_id;
     ELSE
         SELECT created_by INTO target_user FROM project_tasks WHERE id=NEW.task_id AND project_id=NEW.project_id;
     END IF;
     INSERT INTO moderation_cases(college_id,source_type,source_report_id,subject_user_id)
-    VALUES(NEW.college_id,'project',NEW.id,target_user) ON CONFLICT DO NOTHING;
+    VALUES(NEW.college_id,CASE WHEN NEW.project_id IS NULL THEN 'campus_test' ELSE 'project' END,NEW.id,target_user)
+    ON CONFLICT DO NOTHING;
     RETURN NEW;
 END;
 $$;

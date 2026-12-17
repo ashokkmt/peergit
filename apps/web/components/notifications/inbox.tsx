@@ -13,6 +13,8 @@ type Item = {
   body: string;
   project_id?: string;
   application_id?: string;
+  test_post_id?: string;
+  test_feedback_id?: string;
   created_at: string;
   read_at?: string;
 };
@@ -395,6 +397,11 @@ export function Inbox() {
                 </p>
               </div>
 
+              {selected.test_post_id && (
+                <a className="w-fit font-medium text-link hover:underline" href={`/app-posts/${encodeURIComponent(selected.test_post_id)}?feedback=${encodeURIComponent(selected.test_feedback_id ?? "")}`}>
+                  Open testing thread
+                </a>
+              )}
               {(selected.project_id || selected.application_id) && (
                 <div className="flex flex-wrap gap-2.5 items-center">
                   {selected.project_id && (
@@ -420,7 +427,7 @@ export function Inbox() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between flex-wrap gap-3 p-4 border border-hairline rounded-xl bg-raised text-muted text-[13px] leading-[19px]">
+              {!selected.test_post_id && <div className="flex items-center justify-between flex-wrap gap-3 p-4 border border-hairline rounded-xl bg-raised text-muted text-[13px] leading-[19px]">
                 <span>
                   Direct replies happen in scoped project and application conversations with current
                   participants.
@@ -444,7 +451,7 @@ export function Inbox() {
                     All messages →
                   </a>
                 </div>
-              </div>
+              </div>}
             </div>
           </section>
         )}
